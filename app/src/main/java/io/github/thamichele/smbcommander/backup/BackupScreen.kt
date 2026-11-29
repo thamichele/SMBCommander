@@ -4,7 +4,7 @@
  * Draws the switch, the destination folder, the free space, the albums and "Libera spazio"; the state and every action
  * are BackupViewModel's.
  *
- * Version: 1.28.6
+ * Version: 1.28.7
  */
 package io.github.thamichele.smbcommander.backup
 
@@ -336,8 +336,9 @@ private fun FreeSpaceCard(state: FreeSpace, onCheck: () -> Unit, onFree: () -> U
         when (state) {
             FreeSpace.Idle -> {
                 Text(
-                    "Cerca le foto già salvate sul NAS e le elimina dal telefono. Ogni foto viene confrontata con la " +
-                        "copia sul NAS (stessa dimensione e stessa impronta SHA-256) prima di essere proposta.",
+                    "Elimina dal telefono le foto già salvate dal backup: quelle caricate e verificate dall'app (anche se " +
+                        "poi le hai cancellate dal NAS) e quelle che sul NAS hanno una copia identica (stessa " +
+                        "dimensione e stessa impronta SHA-256).",
                     style = MaterialTheme.typography.bodySmall,
                     color = c.textSecondary,
                 )
@@ -358,7 +359,8 @@ private fun FreeSpaceCard(state: FreeSpace, onCheck: () -> Unit, onFree: () -> U
             }
             is FreeSpace.Ready -> if (state.items.isEmpty()) {
                 Text(
-                    "Nessuna foto da eliminare: quelle sul telefono non sono ancora tutte sul NAS, o sono già state tolte.",
+                    "Nessuna foto da eliminare: quelle sul telefono non sono ancora state salvate dal backup, o sono già " +
+                        "state tolte.",
                     style = MaterialTheme.typography.bodySmall,
                     color = c.textSecondary,
                 )
@@ -366,7 +368,7 @@ private fun FreeSpaceCard(state: FreeSpace, onCheck: () -> Unit, onFree: () -> U
             } else {
                 Text(formatSize(state.bytes), style = ArancioType.figure, color = c.text)
                 Text(
-                    "da liberare: ${state.items.size} foto e video sono già sul NAS, identici a quelli sul telefono.",
+                    "da liberare: ${state.items.size} foto e video sono già stati salvati dal backup.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = c.textSecondary,
                 )
