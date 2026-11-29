@@ -3,6 +3,12 @@
 Storia delle versioni di SMBCommander, la più recente in alto. Le versioni fino alla 1.19.0 sono descritte nelle
 [release su GitHub](https://github.com/thamichele/SMBCommander/releases).
 
+## 1.28.7 — 2026-11-29
+- «Libera spazio» toglie dal telefono anche le foto che l'app aveva già caricato e che poi hai cancellato
+  direttamente dal NAS (o spostato altrove): prima restavano sul telefono perché non trovava più la copia sul NAS
+- «Libera spazio» toglie anche le foto eliminate dalla Galleria, riconosciute dall'elenco delle eliminate anche dopo
+  una reinstallazione dell'app
+
 ## 1.28.6 — 2026-11-21
 - Pulizia del codice, senza cambiamenti in quello che vedi: ogni file ha la sua intestazione e ogni funzione
   pubblica la sua descrizione, nessuna funzione supera le 80 righe (le schermate più lunghe sono divise in parti),

@@ -1,10 +1,10 @@
 /*
  * BackupViewModel.kt - state and actions of the Backup page: settings, progress, Libera spazio
  *
- * Saves the settings, reschedules the backup and checks which phone photos are verified on the NAS before offering to
- * delete them from the phone. The deletion itself is asked to Android, which shows its own confirmation.
+ * Saves the settings, reschedules the backup and checks which phone photos were already backed up before offering
+ * to delete them from the phone. The deletion itself is asked to Android, which shows its own confirmation.
  *
- * Version: 1.28.6
+ * Version: 1.28.7
  */
 package io.github.thamichele.smbcommander.backup
 
@@ -18,7 +18,9 @@ import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import io.github.thamichele.smbcommander.SmbCommanderApp
 import io.github.thamichele.smbcommander.core.BackupPlacement
+import io.github.thamichele.smbcommander.core.DeletedPhotos
 import io.github.thamichele.smbcommander.core.Integrity
+import io.github.thamichele.smbcommander.core.NasFileSystem
 import io.github.thamichele.smbcommander.core.RemotePath
 import io.github.thamichele.smbcommander.data.SavedFolder
 import io.github.thamichele.smbcommander.widget.BackupWidget
@@ -35,7 +37,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** "Libera spazio": photos on the phone that are verified to be on the NAS, and may be deleted from the phone. */
+/** "Libera spazio": photos on the phone that were already backed up, and may be deleted from the phone. */
 sealed interface FreeSpace {
     data object Idle : FreeSpace
     data class Checking(val done: Int, val total: Int) : FreeSpace
@@ -184,10 +186,11 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
     private var freeJob: Job? = null
 
     /**
-     * checkFreeSpace() - finds the photos of the chosen albums that are safely on the NAS
+     * checkFreeSpace() - finds the photos of the chosen albums that are already backed up
      *
-     * A file in the backup folder with the same size and the same SHA-256. The ledger alone is not proof, as the file
-     * may have been moved or deleted on the NAS.
+     * A photo counts as backed up when this app uploaded it (the ledger, even if it was later deleted or moved on the
+     * NAS), when the backup folder has a file with the same size and SHA-256, or when it is in the list of photos
+     * deleted from the Gallery. Once freed, no backed up photo should be left on the phone.
      *
      * Return: nothing; the result arrives in [freeSpace].
      */
@@ -200,18 +203,14 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
             try {
                 val items = MediaScanner(app).items(settings.albums, settings.includeVideos)
                 val fs = app.repository.fs()
+                val deleted = runCatching { DeletedPhotos.read(fs, destination.share, destination.path) }
+                    .getOrDefault(emptySet())
+                val deletedSizes = DeletedPhotos.sizes(deleted)
                 val safe = ArrayList<MediaItem>()
                 for ((i, item) in items.withIndex()) {
                     ensureActive()
                     _freeSpace.value = FreeSpace.Checking(i, items.size)
-                    val folder = PhotoBackupWorker.folderFor(destination.path, item, settings.byMonth)
-                    val target = RemotePath.child(folder, PhotoBackupWorker.remoteName(item))
-                    // a photo unreadable on the phone hashes to "", which matches nothing: it stays
-                    val placement = BackupPlacement.find(fs, destination.share, target, item.size) {
-                        runCatching { PhotoBackupWorker.openOriginal(app, item).use { Integrity.sha256(it) } }
-                            .getOrDefault("")
-                    }
-                    if (placement is BackupPlacement.AlreadyThere) safe += item
+                    if (isBackedUp(fs, settings, item, deleted, deletedSizes)) safe += item
                 }
                 _freeSpace.value = FreeSpace.Ready(safe)
             } catch (e: CancellationException) {
@@ -220,6 +219,42 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
                 _freeSpace.value = FreeSpace.Failed("NAS non raggiungibile: ${e.message ?: e.javaClass.simpleName}")
             }
         }
+    }
+
+    /**
+     * isBackedUp() - tells whether a phone photo may be freed
+     * @param fs the NAS
+     * @param settings the backup settings, with a destination
+     * @param item the photo on the phone
+     * @param deleted the lines of the list of photos deleted from the Gallery
+     * @param deletedSizes the sizes in [deleted]: only those need a hash
+     *
+     * The photo is hashed at most once, and only when the ledger does not know it.
+     *
+     * Context: blocking.
+     * Return: true when the photo was uploaded by this app, is in the backup folder or was deleted from the Gallery.
+     */
+    private fun isBackedUp(
+        fs: NasFileSystem,
+        settings: BackupSettings,
+        item: MediaItem,
+        deleted: Set<String>,
+        deletedSizes: Set<Long>,
+    ): Boolean {
+        // uploaded and verified by this app: deleting it on the NAS afterwards does not bring it back on the phone
+        if (app.backupLedger.contains(item.key)) return true
+        val destination = settings.destination ?: return false
+        // a photo unreadable on the phone hashes to "", which matches nothing: it stays
+        val hash by lazy {
+            runCatching { PhotoBackupWorker.openOriginal(app, item).use { Integrity.sha256(it) } }.getOrDefault("")
+        }
+        val folder = PhotoBackupWorker.folderFor(destination.path, item, settings.byMonth)
+        val target = RemotePath.child(folder, PhotoBackupWorker.remoteName(item))
+        if (BackupPlacement.find(fs, destination.share, target, item.size) { hash } is BackupPlacement.AlreadyThere) {
+            return true
+        }
+        return item.size in deletedSizes && hash.isNotEmpty() &&
+            DeletedPhotos.entry(item.size, hash) in deleted
     }
 
     private var freedCount = 0
