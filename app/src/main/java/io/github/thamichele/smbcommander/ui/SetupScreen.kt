@@ -3,7 +3,7 @@
  *
  * Draws the form and the NAS found on the network; connecting is AppViewModel's job.
  *
- * Version: 1.28.6
+ * Version: 1.30.0
  */
 package io.github.thamichele.smbcommander.ui
 
@@ -108,6 +108,7 @@ fun SetupScreen(vm: AppViewModel, onBack: () -> Unit = { vm.back() }) {
         } else {
             PageHeader(context = "SMBCommander", title = "Collega il NAS")
         }
+        Spacer(Modifier.height(CONTENT_GAP))
         Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(
                 "Indirizzo del NAS nella rete di casa e un utente che può accedere alle cartelle condivise. " +

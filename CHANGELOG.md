@@ -3,6 +3,12 @@
 Storia delle versioni di SMBCommander, la più recente in alto. Le versioni fino alla 1.19.0 sono descritte nelle
 [release su GitHub](https://github.com/thamichele/SMBCommander/releases).
 
+## 1.30.0 — 2026-12-01
+- Nuova regola dello stile Arancio UI: il contenuto non tocca mai la barra in alto. In ogni schermata (File, Le mie
+  cartelle, Galleria e album, Pulizia rapida, Impostazioni, Backup, Collega il NAS, cestino, archivi, «Salva sul NAS» e
+  widget) il primo elemento sta ad almeno 16 dp sotto l'intestazione, anche mentre carica, e l'ultimo ha spazio sopra
+  la barra in basso e il pulsante «+»
+
 ## 1.29.0 — 2026-12-01
 - Nuovo stile «Arancio UI», come le direttive della tela «UI per le mie app» del 1° dicembre:
   - carattere di sistema (Roboto) per tutte le scritte, al posto di IBM Plex Sans e JetBrains Mono; date e dimensioni

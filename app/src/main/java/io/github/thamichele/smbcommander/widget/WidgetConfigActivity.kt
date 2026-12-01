@@ -3,10 +3,11 @@
  *
  * Shown by Android when the widget is placed.
  *
- * Version: 1.28.6
+ * Version: 1.30.0
  */
 package io.github.thamichele.smbcommander.widget
 
+import io.github.thamichele.smbcommander.ui.CONTENT_GAP
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Intent
@@ -16,6 +17,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -78,7 +80,7 @@ class WidgetConfigActivity : FragmentActivity() {
                 val c = Arancio.colors
                 Column(Modifier.fillMaxSize().background(c.background).statusBarsPadding().navigationBarsPadding()) {
                     PageHeader(context = "Widget", title = "Quale cartella apre?")
-                    LazyColumn {
+                    LazyColumn(contentPadding = PaddingValues(vertical = CONTENT_GAP)) {
                         items(folders, key = { it.fullPath }) { folder -> Choice(folder.name, folder.shown) { choose(folder) } }
                         item { Choice("Nessuna", "Apre SMBCommander") { choose(null) } }
                     }

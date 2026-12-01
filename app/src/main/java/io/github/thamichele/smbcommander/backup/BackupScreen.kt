@@ -4,10 +4,11 @@
  * Draws the switch, the destination folder, the free space, the albums and "Libera spazio"; the state and every action
  * are BackupViewModel's.
  *
- * Version: 1.28.7
+ * Version: 1.30.0
  */
 package io.github.thamichele.smbcommander.backup
 
+import io.github.thamichele.smbcommander.ui.CONTENT_GAP
 import android.app.Activity
 import android.os.Build
 import android.text.format.DateUtils
@@ -78,6 +79,9 @@ import io.github.thamichele.smbcommander.ui.theme.Arancio
 import io.github.thamichele.smbcommander.ui.theme.ArancioShape
 import io.github.thamichele.smbcommander.ui.theme.ArancioType
 
+/** Room between the cards of the page. */
+private val CARD_GAP = 12.dp
+
 /**
  * BackupScreen() - the "Backup" page of the settings: on or off, where to, free space, which albums
  * @param onBack back to the list of the settings
@@ -119,15 +123,19 @@ fun BackupScreen(onBack: () -> Unit, vm: BackupViewModel = viewModel()) {
 
     LazyColumn(
         contentPadding = PaddingValues(bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(CARD_GAP),
         modifier = Modifier.fillMaxSize(),
     ) {
         item {
-            PageHeader(
-                context = "Impostazioni",
-                title = "Backup foto",
-                navigation = { ToolButton(AppIcons.Back, "Indietro", onBack) },
-            )
+            Column {
+                PageHeader(
+                    context = "Impostazioni",
+                    title = "Backup foto",
+                    navigation = { ToolButton(AppIcons.Back, "Indietro", onBack) },
+                )
+                // the header scrolls with the cards: with the gap between items the first card stands CONTENT_GAP under it
+                Spacer(Modifier.height(CONTENT_GAP - CARD_GAP))
+            }
         }
 
         if (!permitted) {

@@ -8,7 +8,7 @@
  * the NAS and the single groups of switches in SetupScreen.kt. Nothing is
  * saved here.
  *
- * Version: 1.25.0
+ * Version: 1.30.0
  */
 package io.github.thamichele.smbcommander.ui
 
@@ -109,6 +109,7 @@ private fun SettingsList(vm: AppViewModel, onOpen: (SettingsMenu) -> Unit) {
     val host = remember { vm.savedHost() }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         PageHeader(context = "SMBCommander", title = "Impostazioni")
+        Spacer(Modifier.height(CONTENT_GAP))
         Column(Modifier.padding(horizontal = PAGE_MARGIN), verticalArrangement = Arrangement.spacedBy(MENU_GAP)) {
             for (menu in SettingsMenu.entries) {
                 val detail = when (menu) {
@@ -154,6 +155,7 @@ private fun SettingsPage(menu: SettingsMenu, onBack: () -> Unit, content: @Compo
             title = menu.title,
             navigation = { ToolButton(AppIcons.Back, "Indietro", onBack) },
         )
+        Spacer(Modifier.height(CONTENT_GAP))
         Column(Modifier.fillMaxWidth().padding(horizontal = PAGE_MARGIN), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             content()
         }

@@ -3,7 +3,7 @@
  *
  * Each element goes back where it was or goes for good; the bin itself is FileTrash's.
  *
- * Version: 1.28.6
+ * Version: 1.30.0
  */
 package io.github.thamichele.smbcommander.ui
 
@@ -79,7 +79,7 @@ fun TrashScreen(vm: AppViewModel) {
             state.error != null && state.items.isEmpty() -> ErrorCard(state.error.orEmpty(), "Riprova", vm::loadTrash)
             state.loading && state.items.isEmpty() -> SkeletonList()
             state.items.isEmpty() -> EmptyState(AppIcons.Delete, "Il cestino è vuoto")
-            else -> LazyColumn(contentPadding = PaddingValues(bottom = 96.dp), modifier = Modifier.fillMaxSize()) {
+            else -> LazyColumn(contentPadding = PaddingValues(top = CONTENT_GAP, bottom = 96.dp), modifier = Modifier.fillMaxSize()) {
                 items(state.items, key = { it.share + "/" + it.slot }) { item ->
                     TrashRow(
                         item,

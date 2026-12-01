@@ -4,7 +4,7 @@
  * Built on the Arancio UI tokens of the theme, so every screen looks the same. Stateless where possible: the screens
  * hold the state.
  *
- * Version: 1.29.0
+ * Version: 1.30.0
  */
 package io.github.thamichele.smbcommander.ui
 
@@ -128,6 +128,12 @@ import io.github.thamichele.smbcommander.ui.theme.ArancioColors
 import io.github.thamichele.smbcommander.ui.theme.ArancioShape
 import io.github.thamichele.smbcommander.ui.theme.ArancioType
 import kotlin.math.roundToInt
+
+/**
+ * Room between a bar (the header, the bottom bar) and the content next to it: the content never touches a bar
+ * (rule 4.1 of the Arancio UI rules). Put on the container that scrolls, never on its first child.
+ */
+val CONTENT_GAP = 16.dp
 
 /** Thickness of the line under the header. */
 private val HEADER_LINE = 1.dp
@@ -1049,6 +1055,9 @@ fun rememberShimmer(): Brush {
     )
 }
 
+/** Room above and below each row of a [SkeletonList]. */
+private val SKELETON_ROW_ROOM = 8.dp
+
 /**
  * SkeletonList() - rows of a list that is still loading: tile, name and details as grey bars
  * @param modifier placement
@@ -1060,10 +1069,11 @@ fun rememberShimmer(): Brush {
 @Composable
 fun SkeletonList(modifier: Modifier = Modifier, rows: Int = 8) {
     val brush = rememberShimmer()
-    Column(modifier.fillMaxSize().padding(top = 4.dp)) {
+    // each row has 8 of room of its own: with these 8 the first tile stands CONTENT_GAP under the header
+    Column(modifier.fillMaxSize().padding(top = CONTENT_GAP - SKELETON_ROW_ROOM)) {
         repeat(rows) { i ->
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = SKELETON_ROW_ROOM),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(Modifier.size(44.dp).background(brush, RoundedCornerShape(10.dp)))

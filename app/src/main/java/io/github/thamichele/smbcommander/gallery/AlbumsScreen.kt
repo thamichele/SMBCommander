@@ -4,10 +4,11 @@
  * Only draws what GalleryViewModel knows and passes the user's choices back to it: no NAS access here. The photos
  * of an album are shown by GalleryScreen, with the same grid, mosaic and list of the whole gallery.
  *
- * Version: 1.29.0
+ * Version: 1.30.0
  */
 package io.github.thamichele.smbcommander.gallery
 
+import io.github.thamichele.smbcommander.ui.CONTENT_GAP
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -156,7 +157,7 @@ private fun AlbumGrid(state: GalleryState, onOpen: (String) -> Unit) {
     val dated = remember(state.albums) { state.albums.filter { it.isDated } }
     LazyVerticalGrid(
         columns = GridCells.Adaptive(ALBUM_CARD_MIN_WIDTH),
-        contentPadding = PaddingValues(start = PAGE_MARGIN, end = PAGE_MARGIN, bottom = 24.dp),
+        contentPadding = PaddingValues(start = PAGE_MARGIN, end = PAGE_MARGIN, top = CONTENT_GAP, bottom = 24.dp),
         horizontalArrangement = Arrangement.spacedBy(ALBUM_GRID_GAP),
         verticalArrangement = Arrangement.spacedBy(ALBUM_GRID_GAP),
         modifier = Modifier.fillMaxSize(),
