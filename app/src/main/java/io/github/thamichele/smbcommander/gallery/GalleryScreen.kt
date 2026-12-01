@@ -3,7 +3,7 @@
  *
  * Draws the months, the selection and the swipe to delete; the content and every action are GalleryViewModel's.
  *
- * Version: 1.28.6
+ * Version: 1.29.0
  */
 package io.github.thamichele.smbcommander.gallery
 
@@ -39,10 +39,6 @@ import androidx.compose.foundation.lazy.items as listItems
 import androidx.compose.foundation.lazy.itemsIndexed as listItemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -51,13 +47,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -84,7 +80,6 @@ import io.github.thamichele.smbcommander.ui.AppIcons
 import io.github.thamichele.smbcommander.ui.AppViewModel
 import io.github.thamichele.smbcommander.ui.ArancioMenu
 import io.github.thamichele.smbcommander.ui.ArancioMenuItem
-import io.github.thamichele.smbcommander.ui.CollapsibleBox
 import io.github.thamichele.smbcommander.ui.CollapsingHeaderState
 import io.github.thamichele.smbcommander.ui.ConfirmDialog
 import io.github.thamichele.smbcommander.ui.EmptyState
@@ -102,7 +97,6 @@ import io.github.thamichele.smbcommander.ui.VideoFrameCycle
 import io.github.thamichele.smbcommander.ui.entryDetails
 import io.github.thamichele.smbcommander.ui.theme.Arancio
 import io.github.thamichele.smbcommander.ui.theme.ArancioType
-import io.github.thamichele.smbcommander.ui.theme.JetBrainsMono
 import java.text.DateFormatSymbols
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -449,8 +443,8 @@ private fun KindMenu(current: PhotoKind?, counts: Map<PhotoKind, Int>, onPick: (
             current?.icon ?: AppIcons.Categories,
             "Categorie: ${current?.label ?: "tutte le foto"}",
             { open = true },
-            // a category chosen: the tinted button, so the filter is seen at once
-            isPrimary = current != null,
+            // a category chosen: the underlined button, so the filter is seen at once
+            isSelected = current != null,
         )
         ArancioMenu(expanded = open, onDismissRequest = { open = false }) {
             val choices: List<PhotoKind?> = listOf(null) + PhotoKind.entries
@@ -721,13 +715,15 @@ private fun SwipeToDelete(enabled: Boolean, onDelete: () -> Boolean, content: @C
 @Composable
 private fun MonthHeader(group: MonthGroup, first: Boolean) {
     Row(
-        Modifier.padding(top = if (first) 4.dp else 20.dp, bottom = 10.dp),
+        Modifier.fillMaxWidth().padding(top = if (first) 12.dp else 20.dp, bottom = 10.dp),
         verticalAlignment = Alignment.Bottom,
+        // the month on the left, its count on the right, as the dates of a list
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(
             "${monthName(group.month)} ${group.year}",
-            style = MaterialTheme.typography.titleMedium.copy(fontFamily = JetBrainsMono),
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.weight(1f),
         )
         Text(
             if (group.photos.size == 1) "1 elemento" else "${group.photos.size} elementi",

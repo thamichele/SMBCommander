@@ -3,7 +3,7 @@
  *
  * Works on any lazy list or grid through ScrollPosition; it only moves the list, it changes nothing.
  *
- * Version: 1.28.6
+ * Version: 1.29.0
  */
 package io.github.thamichele.smbcommander.gallery
 
@@ -32,13 +32,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
@@ -50,7 +50,6 @@ import io.github.thamichele.smbcommander.ui.AppIcons
 import io.github.thamichele.smbcommander.ui.theme.Arancio
 import io.github.thamichele.smbcommander.ui.theme.ArancioShape
 import io.github.thamichele.smbcommander.ui.theme.ArancioType
-import io.github.thamichele.smbcommander.ui.theme.JetBrainsMono
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -272,7 +271,7 @@ private fun ScrollHandle(dragging: Boolean, label: String) {
         if (dragging) {
             Text(
                 label,
-                style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMono),
+                style = MaterialTheme.typography.titleSmall,
                 color = c.text,
                 modifier = Modifier
                     .padding(end = 48.dp)

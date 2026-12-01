@@ -1,9 +1,9 @@
 /*
- * Theme.kt - the Arancio Mix tokens: colours, type, shapes, light and dark
+ * Theme.kt - the Arancio UI tokens: colours, type, shapes, light and dark
  *
  * Every screen reads its colours and shapes from here, never from literal values.
  *
- * Version: 1.28.6
+ * Version: 1.29.0
  */
 package io.github.thamichele.smbcommander.ui.theme
 
@@ -25,26 +25,21 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.github.thamichele.smbcommander.R
 
 /**
- * "Arancio Mix" tokens (Specifica Arancio Mix of the design canvas): warm greys, a main colour chosen in the settings
- * (orange by default), status colours that never follow the theme, IBM Plex Sans for text and JetBrains Mono for
- * titles and data.
+ * "Arancio UI" tokens (direttive-ui.md of the design canvas): warm greys, a main colour chosen in the settings
+ * (orange by default), status colours of each ground and the font of the system (Roboto) for every text.
  */
 @Immutable
 data class ArancioColors(
@@ -62,8 +57,10 @@ data class ArancioColors(
     val textDisabled: Color,
     /** The main colour: switches, progress, selection, focus. */
     val accent: Color,
-    /** Fill of primary buttons and the floating button. */
+    /** Fill of primary buttons and start of the floating button's gradient. */
     val accentButton: Color,
+    /** End of the floating button's gradient. */
+    val accentGradientEnd: Color,
     /** Text and icons on [accent] and [accentButton]. */
     val onAccent: Color,
     val accentHover: Color,
@@ -105,17 +102,18 @@ data class ArancioColors(
  */
 fun arancioColors(dark: Boolean, accent: AccentTheme): ArancioColors = if (dark) {
     ArancioColors(
-        background = Color(0xFF1C1B1A),
-        surface = Color(0xFF252422),
-        surfaceRaised = Color(0xFF2E2C2A),
-        nav = Color(0xFF1F1E1D),
-        border = Color(0xFF3A3734),
-        borderStrong = Color(0xFF45413D),
-        text = Color(0xFFEDEAE3),
-        textSecondary = Color(0xFFA39E95),
-        textDisabled = Color(0xFF77726A),
+        background = Color(0xFF12100F),
+        surface = Color(0xFF1A1614),
+        surfaceRaised = Color(0xFF221C19),
+        nav = Color(0xFF1A1614),
+        border = Color(0xFF332B27),
+        borderStrong = Color(0xFF453A34),
+        text = Color(0xFFF6F1EE),
+        textSecondary = Color(0xFFB9ACA4),
+        textDisabled = Color(0xFF8A7D76),
         accent = accent.main,
         accentButton = accent.button,
+        accentGradientEnd = accent.gradientEnd,
         onAccent = accent.onButton,
         accentHover = accent.hover,
         accentSoft = accent.main.copy(alpha = 0.20f),
@@ -125,13 +123,13 @@ fun arancioColors(dark: Boolean, accent: AccentTheme): ArancioColors = if (dark)
         accentBorder = accent.border,
         accentDeep = accent.deep,
         accentIcon = accent.icon,
-        danger = Color(0xFFE07368),
+        danger = Color(0xFFFF6B57),
         dangerSoft = Color(0xFF3A2523),
         dangerBorder = Color(0xFF6B3631),
-        success = Color(0xFF5DB3A6),
+        success = Color(0xFF4EC98A),
         successSoft = Color(0xFF1F2A27),
         successBorder = Color(0xFF2F4A44),
-        warning = Color(0xFFE0B840),
+        warning = Color(0xFFE0A63A),
         folder = accent.icon,
         image = Color(0xFF5DB3A6),
         media = Color(0xFFB8A3E0),
@@ -140,17 +138,18 @@ fun arancioColors(dark: Boolean, accent: AccentTheme): ArancioColors = if (dark)
     )
 } else {
     ArancioColors(
-        background = Color(0xFFF6F4EF),
+        background = Color(0xFFFDFBFA),
         surface = Color(0xFFFFFFFF),
-        surfaceRaised = Color(0xFFEFECE6),
+        surfaceRaised = Color(0xFFF7F2EF),
         nav = Color(0xFFFFFFFF),
-        border = Color(0xFFDDD8CF),
-        borderStrong = Color(0xFFCFC9BE),
-        text = Color(0xFF22201D),
-        textSecondary = Color(0xFF6B665E),
-        textDisabled = Color(0xFF9A948A),
+        border = Color(0xFFE8DED8),
+        borderStrong = Color(0xFFD6C8C0),
+        text = Color(0xFF1A1512),
+        textSecondary = Color(0xFF5C5049),
+        textDisabled = Color(0xFF8B7D75),
         accent = accent.main,
         accentButton = accent.button,
+        accentGradientEnd = accent.gradientEnd,
         onAccent = accent.onButton,
         accentHover = accent.hover,
         accentSoft = accent.main.copy(alpha = 0.20f),
@@ -160,18 +159,18 @@ fun arancioColors(dark: Boolean, accent: AccentTheme): ArancioColors = if (dark)
         accentBorder = accent.main.copy(alpha = 0.30f),
         accentDeep = accent.main.copy(alpha = 0.12f),
         accentIcon = accent.main,
-        danger = Color(0xFFA8362B),
+        danger = Color(0xFFC02A1B),
         dangerSoft = Color(0xFFF8E1DE),
         dangerBorder = Color(0xFFE8B8B2),
-        success = Color(0xFF1F7A6E),
+        success = Color(0xFF1F7A4D),
         successSoft = Color(0xFFDDF0EC),
         successBorder = Color(0xFFB5DDD5),
-        warning = Color(0xFF8A6A00),
+        warning = Color(0xFFA86A00),
         folder = accent.main,
         image = Color(0xFF2F7F73),
         media = Color(0xFF6F58A8),
         document = Color(0xFF3D6BA8),
-        shadow = Color(0x3322201D),
+        shadow = Color(0x33782808),
     )
 }
 
@@ -179,21 +178,11 @@ val DarkArancio = arancioColors(dark = true, accent = AccentTheme.Arancio)
 
 val LocalArancio = staticCompositionLocalOf { DarkArancio }
 
-val PlexSans = FontFamily(
-    Font(R.font.ibm_plex_sans_regular, FontWeight.Normal),
-    Font(R.font.ibm_plex_sans_medium, FontWeight.Medium),
-    Font(R.font.ibm_plex_sans_semibold, FontWeight.SemiBold),
-)
+/** Monospace of the system: only addresses, paths and hashes, where every character must be told apart. */
+val CodeFont: FontFamily = FontFamily.Monospace
 
-/** JetBrains Mono (variable font): page and section titles, numbers, sizes, dates in lists, addresses, paths, hashes. */
-@OptIn(ExperimentalTextApi::class)
-val JetBrainsMono = FontFamily(
-    listOf(400, 500, 600, 700).map { w ->
-        Font(R.font.jetbrains_mono, FontWeight(w), variationSettings = FontVariation.Settings(FontVariation.weight(w)))
-    },
-)
-
-private fun style(size: Int, weight: FontWeight, line: Int, tracking: Double = 0.0, family: FontFamily = PlexSans) = TextStyle(
+/* Private: one text style in the font of the system; line is the line height in sp, tracking a share of the size. */
+private fun style(size: Float, weight: FontWeight, line: Float, tracking: Double = 0.0, family: FontFamily = FontFamily.Default) = TextStyle(
     fontFamily = family,
     fontWeight = weight,
     fontSize = size.sp,
@@ -201,42 +190,54 @@ private fun style(size: Int, weight: FontWeight, line: Int, tracking: Double = 0
     letterSpacing = (tracking * size).sp,
 )
 
+/** Weight 650 of the rules, between SemiBold and Bold: section and bar titles. */
+private val Strong = FontWeight(650)
+
 private val ArancioTypography = Typography(
-    // titles in JetBrains Mono, like h1/h2 of the kit
-    displaySmall = style(32, FontWeight.Bold, 40, -0.02, JetBrainsMono),
-    headlineMedium = style(26, FontWeight.SemiBold, 32, -0.02, JetBrainsMono),
-    headlineSmall = style(22, FontWeight.SemiBold, 28, -0.01, JetBrainsMono),
-    titleLarge = style(20, FontWeight.SemiBold, 26, family = JetBrainsMono),
-    titleMedium = style(17, FontWeight.SemiBold, 24),
-    titleSmall = style(15, FontWeight.Medium, 20),
-    bodyLarge = style(15, FontWeight.Normal, 22),
-    bodyMedium = style(14, FontWeight.Normal, 20),
-    bodySmall = style(13, FontWeight.Normal, 18),
-    labelLarge = style(14, FontWeight.SemiBold, 20),
-    labelMedium = style(13, FontWeight.Medium, 18),
-    labelSmall = style(12, FontWeight.Medium, 16),
+    displaySmall = style(32f, FontWeight.Bold, 38f, -0.02),
+    headlineMedium = style(26f, Strong, 32f, -0.02),
+    headlineSmall = style(22f, Strong, 28f, -0.01),
+    // the title of the bar: 17-20 at weight 650
+    titleLarge = style(19f, Strong, 24f, -0.01),
+    titleMedium = style(16f, Strong, 22f),
+    titleSmall = style(15f, FontWeight.SemiBold, 20f),
+    bodyLarge = style(16f, FontWeight.Normal, 24f),
+    bodyMedium = style(14f, FontWeight.Normal, 21f),
+    bodySmall = style(13f, FontWeight.Normal, 18f),
+    labelLarge = style(15f, FontWeight.SemiBold, 18f),
+    labelMedium = style(13f, FontWeight.Medium, 18f),
+    labelSmall = style(12f, FontWeight.Medium, 16f),
 )
 
-/** Text styles of the kit that Material has no slot for. */
+/** Text styles of the rules that Material has no slot for. */
 object ArancioType {
     /** Small uppercase heading over a group of settings or cards ("COLORI · TEMA SCURO"). */
-    val section = style(12, FontWeight.SemiBold, 16, 0.08, JetBrainsMono)
-    /** Data in a secondary line: sizes, dates, counts. */
-    val data = style(12, FontWeight.Normal, 18, family = JetBrainsMono)
+    val section = style(12f, FontWeight.SemiBold, 16f, 0.06)
+    /** Data in a secondary line: sizes, dates, counts, with figures of the same width. */
+    val data = style(12.5f, FontWeight.Normal, 18f).copy(fontFeatureSettings = "tnum")
     /** Addresses, paths, hashes at reading size. */
-    val code = style(13, FontWeight.Normal, 20, family = JetBrainsMono)
+    val code = style(13f, FontWeight.Normal, 20f, family = CodeFont)
     /** A big number in a card. */
-    val figure = style(22, FontWeight.Medium, 28, -0.01, JetBrainsMono)
+    val figure = style(22f, Strong, 28f, -0.01).copy(fontFeatureSettings = "tnum")
+    /** Label of a section in the bottom bar. */
+    val nav = style(11f, FontWeight.SemiBold, 14f)
 }
 
-/** Corners of the kit: buttons and fields 10, menus and toasts 8, cards, panels and dialogs 20, tags as pills. */
+/**
+ * Corners of the rules: small fields and menus 6, buttons and fields 10, panels and lists 14, cards 20, dialogs and
+ * sheets 28, tags as pills; the floating button 20, icon-only buttons round.
+ */
 object ArancioShape {
+    val menu = RoundedCornerShape(6.dp)
     val control = RoundedCornerShape(10.dp)
-    val menu = RoundedCornerShape(8.dp)
+    val panel = RoundedCornerShape(14.dp)
     val card = RoundedCornerShape(20.dp)
+    val dialog = RoundedCornerShape(28.dp)
     val pill = RoundedCornerShape(999.dp)
-    /** Icon-only buttons and the main action of a page: round. */
-    val fab = CircleShape
+    /** Icon-only buttons: round. */
+    val round = CircleShape
+    /** The main action of a page, the floating button. */
+    val fab = RoundedCornerShape(20.dp)
 }
 
 private val ArancioShapes = Shapes(
