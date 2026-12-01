@@ -3,10 +3,11 @@
  *
  * Draws the cards, the tabs and the duplicates side by side; every decision is CleanupViewModel's.
  *
- * Version: 1.28.6
+ * Version: 1.30.0
  */
 package io.github.thamichele.smbcommander.gallery
 
+import io.github.thamichele.smbcommander.ui.CONTENT_GAP
 import android.text.format.Formatter
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -186,7 +187,7 @@ private fun CleanupTabs(state: CleanupState, vm: CleanupViewModel) {
     LazyRow(
         contentPadding = PaddingValues(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.padding(bottom = 12.dp),
+        modifier = Modifier.padding(top = CONTENT_GAP, bottom = 12.dp),
     ) {
         item { TabPill("Da verificare (${state.suspectsLeft})", state.tab == CleanupTab.Suspects) { vm.showTab(CleanupTab.Suspects) } }
         item { TabPill("Duplicati (${state.pairs.size})", state.tab == CleanupTab.Duplicates) { vm.showTab(CleanupTab.Duplicates) } }

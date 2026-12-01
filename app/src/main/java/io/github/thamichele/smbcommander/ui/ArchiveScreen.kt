@@ -4,7 +4,7 @@
  * A file opens after extracting just that file to the phone; Estrai puts files into the NAS folder of the archive.
  * Reading the archive is ZipArchive's job.
  *
- * Version: 1.28.6
+ * Version: 1.30.0
  */
 package io.github.thamichele.smbcommander.ui
 
@@ -74,7 +74,7 @@ fun ArchiveScreen(vm: AppViewModel, screen: Screen.Archive) {
             state.items.isEmpty() -> Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
                 Text("Archivio vuoto", style = MaterialTheme.typography.bodyLarge, color = c.textSecondary)
             }
-            else -> LazyColumn(contentPadding = PaddingValues(bottom = 96.dp), modifier = Modifier.fillMaxSize()) {
+            else -> LazyColumn(contentPadding = PaddingValues(top = CONTENT_GAP, bottom = 96.dp), modifier = Modifier.fillMaxSize()) {
                 items(state.items, key = { it.path }) { item ->
                     var menu by remember { mutableStateOf(false) }
                     // shown with the same tiles as the NAS files

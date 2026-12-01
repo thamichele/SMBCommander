@@ -3,7 +3,7 @@
  *
  * Nothing of the NAS appears on its own; adding and removing folders is AppViewModel's job.
  *
- * Version: 1.28.6
+ * Version: 1.30.0
  */
 package io.github.thamichele.smbcommander.ui
 
@@ -101,7 +101,7 @@ fun FoldersScreen(vm: AppViewModel) {
                 }
             } else {
                 LazyColumn(
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = CONTENT_GAP, bottom = 96.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {

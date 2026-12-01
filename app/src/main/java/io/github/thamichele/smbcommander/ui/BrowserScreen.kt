@@ -3,7 +3,7 @@
  *
  * Draws the list or grid, the selection, the search and the dialogs; every action is AppViewModel's.
  *
- * Version: 1.29.0
+ * Version: 1.30.0
  */
 package io.github.thamichele.smbcommander.ui
 
@@ -339,7 +339,7 @@ private fun FolderContent(
             state.grid && !state.showingDeep -> LazyVerticalGrid(
                 columns = GridCells.Adaptive(112.dp),
                 state = gridState,
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 96.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = CONTENT_GAP, bottom = 96.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.fillMaxSize(),
@@ -348,7 +348,7 @@ private fun FolderContent(
             }
             else -> LazyColumn(
                 state = listState,
-                contentPadding = PaddingValues(top = 16.dp, bottom = 96.dp),
+                contentPadding = PaddingValues(top = CONTENT_GAP, bottom = 96.dp),
                 modifier = Modifier.fillMaxSize(),
             ) {
                 itemsIndexed(visible, key = { _, entry -> entryKey(entry) }) { index, entry ->

@@ -3,16 +3,18 @@
  *
  * Draws only; the folder list and the upload are ShareViewModel's.
  *
- * Version: 1.28.6
+ * Version: 1.30.0
  */
 package io.github.thamichele.smbcommander.share
 
+import io.github.thamichele.smbcommander.ui.CONTENT_GAP
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -83,7 +85,7 @@ fun ShareScreen(vm: ShareViewModel, onDone: (String) -> Unit, onCancel: () -> Un
                 if (folders.isEmpty()) {
                     Message("Aggiungi prima una cartella in «Le mie cartelle» dell'app.")
                 } else {
-                    LazyColumn(Modifier.weight(1f)) {
+                    LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(vertical = CONTENT_GAP)) {
                         items(folders, key = { it.fullPath }) { f -> FolderRow(f.name, f.shown) { vm.open(f) } }
                     }
                 }
@@ -92,7 +94,7 @@ fun ShareScreen(vm: ShareViewModel, onDone: (String) -> Unit, onCancel: () -> Un
                 Box(Modifier.weight(1f)) {
                     when {
                         state.loading -> SkeletonList(rows = 6)
-                        else -> LazyColumn(Modifier.fillMaxSize()) {
+                        else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = CONTENT_GAP)) {
                             // the shares listed by another NAS all have an empty path: the share is part of the key
                             items(state.subfolders, key = { it.share + "/" + it.path }) { sub ->
                                 FolderRow(sub.name, null) { vm.open(SavedFolder(sub.share, sub.path)) }

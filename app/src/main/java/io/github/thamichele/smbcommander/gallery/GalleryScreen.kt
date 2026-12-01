@@ -3,10 +3,11 @@
  *
  * Draws the months, the selection and the swipe to delete; the content and every action are GalleryViewModel's.
  *
- * Version: 1.29.0
+ * Version: 1.30.0
  */
 package io.github.thamichele.smbcommander.gallery
 
+import io.github.thamichele.smbcommander.ui.CONTENT_GAP
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -400,7 +401,7 @@ private fun PhotoGrid(
         LazyVerticalGrid(
             state = state,
             columns = GridCells.Adaptive(96.dp),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = CONTENT_GAP, bottom = 24.dp),
             horizontalArrangement = Arrangement.spacedBy(3.dp),
             verticalArrangement = Arrangement.spacedBy(3.dp),
             modifier = Modifier.fillMaxSize(),
@@ -555,7 +556,7 @@ private fun PhotoMosaic(
         }
         LazyColumn(
             state = state,
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = CONTENT_GAP, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(gap.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
@@ -610,7 +611,7 @@ private fun PhotoList(
     val offsets = remember(months) { months.runningFold(0) { acc, m -> acc + m.photos.size } }
     val state = rememberLazyListState()
     Box(Modifier.fillMaxSize()) {
-        LazyColumn(state = state, contentPadding = PaddingValues(bottom = 24.dp), modifier = Modifier.fillMaxSize()) {
+        LazyColumn(state = state, contentPadding = PaddingValues(top = CONTENT_GAP, bottom = 24.dp), modifier = Modifier.fillMaxSize()) {
             months.forEachIndexed { m, group ->
                 item(key = "h${group.year}-${group.month}") {
                     Box(Modifier.padding(horizontal = 16.dp)) { MonthHeader(group, first = m == 0) }
@@ -715,7 +716,8 @@ private fun SwipeToDelete(enabled: Boolean, onDelete: () -> Boolean, content: @C
 @Composable
 private fun MonthHeader(group: MonthGroup, first: Boolean) {
     Row(
-        Modifier.fillMaxWidth().padding(top = if (first) 12.dp else 20.dp, bottom = 10.dp),
+        // the first month needs no room of its own: the list keeps CONTENT_GAP under the header
+        Modifier.fillMaxWidth().padding(top = if (first) 0.dp else 20.dp, bottom = 10.dp),
         verticalAlignment = Alignment.Bottom,
         // the month on the left, its count on the right, as the dates of a list
         horizontalArrangement = Arrangement.spacedBy(8.dp),
