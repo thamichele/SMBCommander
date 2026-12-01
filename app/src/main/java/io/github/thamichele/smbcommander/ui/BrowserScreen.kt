@@ -3,7 +3,7 @@
  *
  * Draws the list or grid, the selection, the search and the dialogs; every action is AppViewModel's.
  *
- * Version: 1.28.6
+ * Version: 1.29.0
  */
 package io.github.thamichele.smbcommander.ui
 
@@ -25,6 +25,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -240,9 +242,9 @@ private fun FolderHeader(
         navigation = { ToolButton(AppIcons.Back, "Indietro", { vm.back() }) },
         collapse = collapse,
         tabs = {
-            ToolButton(AppIcons.SortName, "Ordina per nome", { vm.setSort(SortMode.Name) }, isPrimary = state.sort == SortMode.Name)
-            ToolButton(AppIcons.Calendar, "Ordina per data", { vm.setSort(SortMode.Date) }, isPrimary = state.sort == SortMode.Date)
-            ToolButton(AppIcons.SortSize, "Ordina per dimensione", { vm.setSort(SortMode.Size) }, isPrimary = state.sort == SortMode.Size)
+            ToolButton(AppIcons.SortName, "Ordina per nome", { vm.setSort(SortMode.Name) }, isSelected = state.sort == SortMode.Name)
+            ToolButton(AppIcons.Calendar, "Ordina per data", { vm.setSort(SortMode.Date) }, isSelected = state.sort == SortMode.Date)
+            ToolButton(AppIcons.SortSize, "Ordina per dimensione", { vm.setSort(SortMode.Size) }, isSelected = state.sort == SortMode.Size)
         },
     ) {
         ToolButton(AppIcons.Search, "Cerca in questa cartella", { vm.setSearching(true) })
@@ -346,11 +348,13 @@ private fun FolderContent(
             }
             else -> LazyColumn(
                 state = listState,
-                contentPadding = PaddingValues(bottom = 96.dp),
+                contentPadding = PaddingValues(top = 16.dp, bottom = 96.dp),
                 modifier = Modifier.fillMaxSize(),
             ) {
-                items(visible, key = ::entryKey) { entry ->
-                    ListRow(entry, actions, if (state.showingDeep) locationOf(entry, screen) else null)
+                itemsIndexed(visible, key = { _, entry -> entryKey(entry) }) { index, entry ->
+                    // the rows sit together in one card, as the lists of the rules
+                    val place = Modifier.groupedRow(Arancio.colors, isFirst = index == 0, isLast = index == visible.lastIndex)
+                    ListRow(entry, actions, if (state.showingDeep) locationOf(entry, screen) else null, place)
                 }
             }
         }
@@ -490,24 +494,28 @@ private class EntryActions(
     val select: (RemoteEntry) -> Unit,
 )
 
+/** A row of the list is never lower than the two-line row of the rules. */
+private val LIST_ROW_MIN = 60.dp
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ListRow(entry: RemoteEntry, actions: EntryActions, location: String? = null) {
+private fun ListRow(entry: RemoteEntry, actions: EntryActions, location: String? = null, modifier: Modifier = Modifier) {
     var menu by remember { mutableStateOf(false) }
     val isSelected = entry.path in actions.selected
     Row(
-        Modifier
+        modifier
             .fillMaxWidth()
             .background(if (isSelected) Arancio.colors.accentSoft else Color.Transparent)
             .combinedClickable(onClick = { actions.open(entry) }, onLongClick = { actions.select(entry) })
-            .padding(start = 16.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
+            .heightIn(min = LIST_ROW_MIN)
+            .padding(start = 14.dp, top = 8.dp, bottom = 8.dp, end = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box {
-            Preview(entry, 44.dp)
+            Preview(entry, 40.dp)
             if (isSelected) SelectedMark(Modifier.align(Alignment.TopStart), size = 20.dp)
         }
-        Spacer(Modifier.width(12.dp))
+        Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(entry.name, style = MaterialTheme.typography.titleSmall)
             if (location != null) {

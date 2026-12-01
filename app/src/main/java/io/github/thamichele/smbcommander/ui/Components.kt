@@ -1,16 +1,16 @@
 /*
  * Components.kt - the shared pieces of every screen: header, buttons, cards, dialogs, fields
  *
- * Built on the Arancio Mix tokens of the theme, so every screen looks the same. Stateless where possible: the screens
+ * Built on the Arancio UI tokens of the theme, so every screen looks the same. Stateless where possible: the screens
  * hold the state.
  *
- * Version: 1.28.6
+ * Version: 1.29.0
  */
 package io.github.thamichele.smbcommander.ui
 
 import android.text.format.DateUtils
 import android.text.format.Formatter
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -22,14 +22,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -72,12 +69,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.KeyboardType
@@ -90,13 +85,20 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -107,6 +109,8 @@ import androidx.compose.ui.unit.coerceIn
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -124,6 +128,9 @@ import io.github.thamichele.smbcommander.ui.theme.ArancioColors
 import io.github.thamichele.smbcommander.ui.theme.ArancioShape
 import io.github.thamichele.smbcommander.ui.theme.ArancioType
 import kotlin.math.roundToInt
+
+/** Thickness of the line under the header. */
+private val HEADER_LINE = 1.dp
 
 /** Left margin of every page: the line of the title starts there. */
 private val HEADER_MARGIN = 16.dp
@@ -157,7 +164,18 @@ fun PageHeader(
     tabs: @Composable () -> Unit = {},
     actions: @Composable () -> Unit = {},
 ) {
-    Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp)) {
+    val c = Arancio.colors
+    // the bar of the rules: white ground and a thin line under it, on which the underline of the chosen tab sits
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(c.surface)
+            .drawBehind {
+                val line = HEADER_LINE.toPx()
+                drawRect(c.border, topLeft = Offset(0f, size.height - line), size = size.copy(height = line))
+            }
+            .padding(top = 8.dp),
+    ) {
         if (collapse != null) {
             CollapsibleBox(collapse) { HeaderLine(context, title) }
         } else {
@@ -392,12 +410,30 @@ private const val TOOL_DISABLED_ALPHA = 0.5f
 private const val TOOL_PRESSED_SCALE = 0.97f
 private const val TOOL_PRESS_MS = 80
 
-/* Halo of the main action of a page, shown at the touch: a ring of the main colour at 10%, 8 wide, and a glow. */
-private val FAB_HALO_WIDTH = 8.dp
-private const val FAB_HALO_ALPHA = 0.10f
+/* The floating button: a shadow of the main colour (the "sh-brand" of the rules), a little smaller while pressed. */
 private val FAB_GLOW = 12.dp
-private const val FAB_HALO_IN_MS = 120
-private const val FAB_HALO_OUT_MS = 240
+private const val FAB_PRESSED_SCALE = 0.92f
+private const val FAB_PRESS_MS = 200
+private val FAB_ICON = 24.dp
+
+/* The line under the chosen tab of a header: 2 thick, 8 in from the sides, growing from the left in 320 ms. */
+private val TAB_LINE = 2.dp
+private val TAB_LINE_INSET = 8.dp
+private const val TAB_LINE_MS = 320
+private val TabEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+
+/* Private: draws the line under a chosen tab; grown is how much of it is drawn, from the left. */
+private fun DrawScope.drawTabLine(color: Color, grown: Float) {
+    val thick = TAB_LINE.toPx()
+    val inset = TAB_LINE_INSET.toPx()
+    val full = (size.width - 2 * inset).coerceAtLeast(0f)
+    drawRoundRect(
+        color,
+        topLeft = Offset(inset, size.height - thick),
+        size = Size(full * grown, thick),
+        cornerRadius = CornerRadius(thick),
+    )
+}
 
 /**
  * ToolButton() - the icon button of the whole app, in the style of the video player's bar
@@ -407,6 +443,8 @@ private const val FAB_HALO_OUT_MS = 240
  * @param tint colour of the icon: the main colour chosen in the settings, red for deleting
  * @param enabled false fades the button and ignores touches
  * @param isPrimary dark tinted background with a border in the main colour: the one action that matters most (Play)
+ * @param isSelected the chosen tab of a header (Foto, a sorting, a filter): icon in the darker main colour and a
+ *        line of the main colour under it, growing from the left
  * @param caption a short word under the icon ("10 s"), or null
  *
  * [toolButtonSize] wide (56dp where there is room, down to 40dp on a narrow or
@@ -425,14 +463,16 @@ fun ToolButton(
     tint: Color = Arancio.colors.accentIcon,
     enabled: Boolean = true,
     isPrimary: Boolean = false,
+    isSelected: Boolean = false,
     caption: String? = null,
 ) {
     val colors = Arancio.colors
+    val underline by animateFloatAsState(if (isSelected) 1f else 0f, tween(TAB_LINE_MS, easing = TabEasing), label = "tab")
     val interaction = remember { MutableInteractionSource() }
     val isPressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(if (isPressed) TOOL_PRESSED_SCALE else 1f, tween(TOOL_PRESS_MS), label = "press")
     // icon-only buttons are round in the kit
-    val shape = ArancioShape.fab
+    val shape = ArancioShape.round
     // dark background always: the tinted one of the kit for the primary, the raised surface while pressed
     val background = when {
         isPrimary -> colors.accentDeep
@@ -449,6 +489,7 @@ fun ToolButton(
             // the round ground is only painted, never used to cut: a caption wider than the circle stays whole
             .background(background, shape)
             .then(if (isPrimary) Modifier.border(1.dp, colors.accentBorder, shape) else Modifier)
+            .drawBehind { if (underline > 0f) drawTabLine(colors.accent, underline) }
             .clickable(
                 interactionSource = interaction,
                 indication = null,
@@ -464,7 +505,7 @@ fun ToolButton(
         Icon(
             icon,
             contentDescription = label,
-            tint = tint,
+            tint = if (isSelected && tint == colors.accentIcon) colors.accentText else tint,
             modifier = Modifier.size(size * TOOL_ICON_SHARE),
         )
         if (caption != null) {
@@ -529,7 +570,7 @@ fun FieldButton(icon: ImageVector, label: String, onClick: () -> Unit) {
     Box(
         Modifier
             .size(FIELD_BUTTON_SIZE)
-            .clip(ArancioShape.fab)
+            .clip(ArancioShape.round)
             .clickable(role = Role.Button, onClickLabel = label, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -645,9 +686,45 @@ fun Panel(
  * Return: the modifier with background, border and shadow.
  */
 fun Modifier.dialogPanel(colors: ArancioColors): Modifier = this
-    .shadow(16.dp, ArancioShape.card, ambientColor = colors.shadow, spotColor = colors.shadow)
-    .background(colors.surfaceRaised, ArancioShape.card)
-    .border(1.dp, colors.borderStrong, ArancioShape.card)
+    .shadow(16.dp, ArancioShape.dialog, ambientColor = colors.shadow, spotColor = colors.shadow)
+    .background(colors.surfaceRaised, ArancioShape.dialog)
+    .border(1.dp, colors.borderStrong, ArancioShape.dialog)
+
+/** Lists in a card: 16 from the sides of the page, corners of a panel, one thin line around and between the rows. */
+private val GROUP_MARGIN = 16.dp
+private val GROUP_LINE = 1.dp
+private val GROUP_CORNER = 14.dp
+
+/**
+ * groupedRow() - one row of a list drawn inside a card with the other rows (the "list" of the rules)
+ * @param colors the tokens of the theme
+ * @param isFirst the row on top: it gets the upper corners and the upper line
+ * @param isLast the row at the bottom: it gets the lower corners and the lower line
+ *
+ * Each row draws its own piece of the card, so the list stays lazy: the outline of a middle row reaches past its
+ * top and bottom edges, where it is cut away, and a line under it parts it from the next one.
+ *
+ * Return: the modifier with margin, ground, corners and lines.
+ */
+fun Modifier.groupedRow(colors: ArancioColors, isFirst: Boolean, isLast: Boolean): Modifier {
+    val top = if (isFirst) GROUP_CORNER else 0.dp
+    val bottom = if (isLast) GROUP_CORNER else 0.dp
+    val shape = RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom)
+    return this
+        .padding(horizontal = GROUP_MARGIN)
+        .clip(shape)
+        .background(colors.surface)
+        .drawWithContent {
+            drawContent()
+            val line = GROUP_LINE.toPx()
+            val above = if (isFirst) 0f else line
+            val below = if (isLast) 0f else line
+            val outline = shape.createOutline(Size(size.width, size.height + above + below), layoutDirection, this)
+            // the stroke is centred on the edge and the clip keeps its inner half: twice as thick, one line seen
+            translate(top = -above) { drawOutline(outline, colors.border, style = Stroke(line * 2)) }
+            if (!isLast) drawRect(colors.border, Offset(0f, size.height - line), Size(size.width, line))
+        }
+}
 
 /**
  * floating() - the look of a floating card at level 1 (toasts, transfer progress)
@@ -776,15 +853,14 @@ fun DangerButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Bo
     ArancioButton(onClick, modifier, ButtonKind.Danger, enabled, content = content)
 
 /**
- * AccentFab() - the main action of a page: round, in the main colour
+ * AccentFab() - the main action of a page: 56 wide with corners of 20, a gradient of the main colour
  * @param icon what the button shows
  * @param label what the button does, read aloud by TalkBack
  * @param onClick the action
  * @param modifier where the button goes
  *
- * At rest the button is flat. The halo of the kit (a ring of the main colour
- * and a glow of the same colour) grows only at the touch and fades after it:
- * a whole pulse even for a quick tap.
+ * The gradient goes from the main colour to its darker shade, with the icon in the colour that reads on it, and
+ * the button floats on a shadow of the main colour. Pressed, it shrinks a little.
  *
  * Context: composable.
  * Return: nothing.
@@ -793,35 +869,29 @@ fun DangerButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Bo
 fun AccentFab(icon: ImageVector, label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val c = Arancio.colors
     val interaction = remember { MutableInteractionSource() }
-    val pulse = remember { Animatable(0f) }
-    LaunchedEffect(interaction) {
-        // one at a time: the halo finishes growing before it starts fading
-        interaction.interactions.collect { event ->
-            val target = if (event is PressInteraction.Press) 1f else 0f
-            pulse.animateTo(target, tween(if (target > 0f) FAB_HALO_IN_MS else FAB_HALO_OUT_MS))
-        }
-    }
+    val isPressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (isPressed) FAB_PRESSED_SCALE else 1f, tween(FAB_PRESS_MS), label = "fab")
+    val gradient = remember(c) { Brush.linearGradient(listOf(c.accent, c.accentGradientEnd)) }
     FloatingActionButton(
         onClick = onClick,
-        containerColor = c.accentButton,
+        containerColor = Color.Transparent,
         contentColor = c.onAccent,
         shape = ArancioShape.fab,
-        // the depth comes from the tinted glow of the kit, not from the grey shadow of Material
+        // the depth comes from the tinted shadow of the rules, not from the grey shadow of Material
         elevation = FloatingActionButtonDefaults.elevation(0.dp, 0.dp, 0.dp, 0.dp),
         interactionSource = interaction,
         modifier = modifier
-            .drawBehind {
-                val grown = pulse.value
-                drawCircle(c.accent.copy(alpha = FAB_HALO_ALPHA * grown), radius = size.minDimension / 2 + FAB_HALO_WIDTH.toPx() * grown)
-            }
             .graphicsLayer {
-                shadowElevation = FAB_GLOW.toPx() * pulse.value
+                scaleX = scale
+                scaleY = scale
+                shadowElevation = FAB_GLOW.toPx()
                 shape = ArancioShape.fab
                 ambientShadowColor = c.accent
                 spotShadowColor = c.accent
-            },
+            }
+            .background(gradient, ArancioShape.fab),
     ) {
-        Icon(icon, contentDescription = label, modifier = Modifier.size(24.dp))
+        Icon(icon, contentDescription = label, modifier = Modifier.size(FAB_ICON))
     }
 }
 
@@ -1124,6 +1194,10 @@ fun Notice(
     }
 }
 
+/** The tile of a kind: its colour at 16% under the icon, corners of 12 as the "list lead" of the rules. */
+private const val KIND_TILE_ALPHA = 0.16f
+private val KindTileShape = RoundedCornerShape(12.dp)
+
 /**
  * KindTile() - square tile with the icon of an entry's kind, tinted by category
  * @param entry the file or folder
@@ -1137,7 +1211,7 @@ fun Notice(
 fun KindTile(entry: RemoteEntry, size: Dp, iconSize: Dp = 22.dp) {
     val (icon, tint) = kindOf(entry)
     Box(
-        Modifier.size(size).background(tint.copy(alpha = 0.16f), RoundedCornerShape(10.dp)),
+        Modifier.size(size).background(tint.copy(alpha = KIND_TILE_ALPHA), KindTileShape),
         contentAlignment = Alignment.Center,
     ) {
         Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(iconSize))

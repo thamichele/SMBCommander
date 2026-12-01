@@ -3,7 +3,7 @@
  *
  * Only the main colour changes: greys, layout and status colours stay the same.
  *
- * Version: 1.28.6
+ * Version: 1.29.0
  */
 package io.github.thamichele.smbcommander.ui.theme
 
@@ -16,15 +16,15 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * The main colours of the "Modalità colori" board of the Arancio UI design: greys, layout and status colours stay
- * the same, only the main colour changes.
+ * The six brands of the Arancio UI rules (direttive-ui.md, 1.1): greys, layout and status colours stay the same,
+ * only the main colour changes.
  *
- * [main] is the colour of the theme (switches, progress, selection), [button] fills primary buttons with [onButton]
- * text on it, [hover] is the pressed shade, [text] is for links and labels on the dark ground, [soft] for tags,
- * [border] and [deep] for tinted outlines and grounds, [icon] for icons on the dark ground (launcher icon, widget),
- * [light] is the darker shade for coloured text on light grounds, where the pure colour does not reach AA. Viola and
- * Rosso use white text on their buttons,
- * Rosso fills buttons with a darker red because pure red reads badly with any text colour.
+ * [main] is the 500 of the brand (switches, progress, selection, icons), [button] fills primary buttons with
+ * [onButton] text on it ("brand-solid" and "on-solid": white, dark only on yellow and green, where white does not
+ * read), [hover] is the pressed shade of the button, [text] is coloured text on the dark ground ("brand-ink" dark),
+ * [soft] the text of tags on the dark ground, [border] and [deep] the tinted outlines and grounds of the dark
+ * theme, [light] coloured text on the light ground ("brand-ink" light), [gradientEnd] the 700 where the floating
+ * button's gradient ends, [icon] icons on the dark ground (the 300 for violet, whose 500 does not read there).
  */
 enum class AccentTheme(
     val label: String,
@@ -35,22 +35,35 @@ enum class AccentTheme(
     val border: Color,
     val deep: Color,
     val light: Color,
-    val button: Color = main,
-    val onButton: Color = Color(0xFF1C1B1A),
+    val button: Color,
+    val gradientEnd: Color,
+    val onButton: Color = Color.White,
     val icon: Color = main,
 ) {
-    Arancio("Arancio", Color(0xFFFE4C10), Color(0xFFFF5F26), Color(0xFFFF6A33), Color(0xFFFF8A5C), Color(0xFF73260B), Color(0xFF3A1C10), Color(0xFFB33405)),
+    Arancio(
+        "Arancio", Color(0xFFFE4C10), Color(0xFFB02D05), Color(0xFFFF7A4D), Color(0xFFFFC0A6), Color(0xFF73260B), Color(0xFF3A1C10),
+        Color(0xFFD63A05), button = Color(0xFFD63A05), gradientEnd = Color(0xFFB02D05),
+    ),
     Viola(
-        "Viola", Color(0xFF6F00FF), Color(0xFF7F1AFF), Color(0xFFA875FF), Color(0xFFBC96FF), Color(0xFF3A1F6E), Color(0xFF1E1238), Color(0xFF6F00FF),
-        onButton = Color.White, icon = Color(0xFFA875FF),
+        "Viola", Color(0xFF6F00FF), Color(0xFF5B00D1), Color(0xFFA35CFF), Color(0xFFC08FFF), Color(0xFF3A1F6E), Color(0xFF1E1238),
+        Color(0xFF6F00FF), button = Color(0xFF6F00FF), gradientEnd = Color(0xFF4800A6), icon = Color(0xFFA35CFF),
     ),
     Rosso(
-        "Rosso", Color(0xFFF80000), Color(0xFFFF1A1A), Color(0xFFFF4D4D), Color(0xFFFF7A7A), Color(0xFF6E1414), Color(0xFF3A1010), Color(0xFFC80000),
-        button = Color(0xFFD90000), onButton = Color.White,
+        "Rosso", Color(0xFFF80000), Color(0xFF9F0000), Color(0xFFFF5555), Color(0xFFFF8888), Color(0xFF6E1414), Color(0xFF3A1010),
+        Color(0xFFCA0000), button = Color(0xFFCA0000), gradientEnd = Color(0xFF9F0000),
     ),
-    Giallo("Giallo", Color(0xFFF5B800), Color(0xFFFFC61F), Color(0xFFFFCB33), Color(0xFFFFD966), Color(0xFF6E5508), Color(0xFF33290A), Color(0xFF8A6A00)),
-    Blu("Blu", Color(0xFF3D8BFF), Color(0xFF5297FF), Color(0xFF66A3FF), Color(0xFF8CBAFF), Color(0xFF1F3F70), Color(0xFF14223A), Color(0xFF1F5FCC)),
-    Verde("Verde", Color(0xFF1FC46E), Color(0xFF2ED07B), Color(0xFF3DD687), Color(0xFF6FE0A5), Color(0xFF175C38), Color(0xFF12291D), Color(0xFF12804A)),
+    Giallo(
+        "Giallo", Color(0xFFF5B800), Color(0xFFC79600), Color(0xFFFFD452), Color(0xFFFFE185), Color(0xFF6E5508), Color(0xFF33290A),
+        Color(0xFF8A6700), button = Color(0xFFF5B800), gradientEnd = Color(0xFFC79600), onButton = Color(0xFF1A1512),
+    ),
+    Blu(
+        "Blu", Color(0xFF3D8BFF), Color(0xFF004DBF), Color(0xFF99C2FF), Color(0xFFCCE0FF), Color(0xFF1F3F70), Color(0xFF14223A),
+        Color(0xFF005BE3), button = Color(0xFF005BE3), gradientEnd = Color(0xFF005BE3),
+    ),
+    Verde(
+        "Verde", Color(0xFF1FC46E), Color(0xFF199C58), Color(0xFF5AE59C), Color(0xFF86ECB7), Color(0xFF175C38), Color(0xFF12291D),
+        Color(0xFF137743), button = Color(0xFF1FC46E), gradientEnd = Color(0xFF199C58), onButton = Color(0xFF1A1512),
+    ),
 }
 
 /** The chosen main colour, remembered on the phone and shared by every screen of the app. */
@@ -108,7 +121,7 @@ object AccentStore {
 
 /**
  * The ground of the app, remembered on the phone: light unless the dark one is chosen in
- * Impostazioni > Aspetto. The system setting is not followed (Specifica Arancio Mix).
+ * Impostazioni > Aspetto. The system setting is not followed.
  */
 object ThemeStore {
 

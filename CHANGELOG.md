@@ -3,6 +3,24 @@
 Storia delle versioni di SMBCommander, la più recente in alto. Le versioni fino alla 1.19.0 sono descritte nelle
 [release su GitHub](https://github.com/thamichele/SMBCommander/releases).
 
+## 1.29.0 — 2026-12-01
+- Nuovo stile «Arancio UI», come le direttive della tela «UI per le mie app» del 1° dicembre:
+  - carattere di sistema (Roboto) per tutte le scritte, al posto di IBM Plex Sans e JetBrains Mono; date e dimensioni
+    con le cifre tutte larghe uguali
+  - intestazione su fondo bianco con una riga sottile sotto; la scheda scelta (Foto/Video/Album, l'ordinamento, la
+    categoria) ha una lineetta arancio sotto l'icona al posto del cerchio colorato
+  - l'elenco dei file sta in una scheda bianca con bordo e angoli arrotondati, con l'icona del tipo in un quadratino
+    colorato
+  - il pulsante «+» è quadrato con angoli arrotondati, sfumato nel colore principale, con la croce bianca e un'ombra
+    colorata; premuto si rimpicciolisce un poco
+  - barra in basso più alta, senza la pastiglia: la sezione attiva è nel colore principale scuro
+  - colori nuovi: fondo più bianco (#FDFBFA), testi più scuri, scritte colorate più scure e leggibili; tema scuro con
+    fondo quasi nero (#12100F)
+  - i colori principali seguono le sei marche delle direttive; il testo sui pulsanti pieni è bianco (scuro solo su
+    Giallo e Verde)
+- Nella Galleria il numero di elementi del mese sta a destra
+- App più leggera: tolti i file dei caratteri
+
 ## 1.28.7 — 2026-11-29
 - «Libera spazio» toglie dal telefono anche le foto che l'app aveva già caricato e che poi hai cancellato
   direttamente dal NAS (o spostato altrove): prima restavano sul telefono perché non trovava più la copia sul NAS

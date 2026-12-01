@@ -4,7 +4,7 @@
  * Chooses which screen to draw from AppViewModel.screen and shows the transfer card, the mini player and the prompts.
  * It holds no state of its own beyond the animations.
  *
- * Version: 1.28.6
+ * Version: 1.29.0
  */
 package io.github.thamichele.smbcommander.ui
 
@@ -16,17 +16,12 @@ import android.content.Intent
 import android.webkit.MimeTypeMap
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -34,45 +29,33 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.runtime.withFrameNanos
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -81,7 +64,7 @@ import io.github.thamichele.smbcommander.gallery.CleanupScreen
 import io.github.thamichele.smbcommander.gallery.GalleryScreen
 import io.github.thamichele.smbcommander.share.ShareActivity
 import io.github.thamichele.smbcommander.ui.theme.Arancio
-import io.github.thamichele.smbcommander.ui.theme.ArancioShape
+import io.github.thamichele.smbcommander.ui.theme.ArancioType
 import java.io.File
 import kotlinx.coroutines.launch
 
@@ -254,34 +237,17 @@ private fun SyncPromptDialog(p: SyncPrompt, vm: AppViewModel) {
     )
 }
 
-/** Pill behind the icon of the active section, and the room around the items: a low bar with little empty space. */
-private val NAV_PILL_WIDTH = 52.dp
-private val NAV_PILL_HEIGHT = 28.dp
-private val NAV_ICON_SIZE = 22.dp
-private val NAV_BAR_PADDING = 4.dp
-private val NAV_ITEM_PADDING = 2.dp
+/** The bottom bar of the rules: 64 high, icon of 23 over a label of 11, the active section only in the main colour. */
+private val NAV_HEIGHT = 64.dp
+private val NAV_ICON_SIZE = 23.dp
+private val NAV_ITEM_GAP = 3.dp
 
-/** The pill slides to the section touched: its front edge leads, its back edge follows a little later and catches up. */
-private const val NAV_LEAD_MS = 200
-private const val NAV_TRAIL_MS = 320
-private const val NAV_ACTIVE_SCALE = 1.1f
-private val NavEasing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
-
-/* Private: remembers the section the pill was on, to know which of its edges leads. */
-private class NavMotion(private var section: Int) {
-    var isMovingRight = true
-        private set
-
-    fun moveTo(target: Int) {
-        if (target == section) return
-        isMovingRight = target > section
-        section = target
-    }
-}
+/** The colour of a section changes in 200 ms, the default time of the rules. */
+private const val NAV_COLOR_MS = 200
 
 private class NavSection(val icon: ImageVector, val label: String, val screen: Screen, val open: () -> Unit)
 
-/** The sections of the app, as in the kit's bottom bar: one pill that slides behind the active icon. */
+/** The sections of the app, as in the bottom bar of the rules: the active one in the darker main colour. */
 @Composable
 private fun BottomNav(screen: Screen, vm: AppViewModel) {
     val c = Arancio.colors
@@ -291,7 +257,7 @@ private fun BottomNav(screen: Screen, vm: AppViewModel) {
         NavSection(AppIcons.Settings, "Impostazioni", Screen.Backup, vm::openSettings),
     )
     val active = sections.indexOfFirst { it.screen == screen }.coerceAtLeast(0)
-    // the pill leaves one frame after the touch: the frame that draws the new section is the long one, and an
+    // the colour changes one frame after the touch: the frame that draws the new section is the long one, and an
     // animation started in it would lose its first steps
     var shown by remember { mutableIntStateOf(active) }
     LaunchedEffect(active) {
@@ -300,64 +266,30 @@ private fun BottomNav(screen: Screen, vm: AppViewModel) {
     }
     Column(Modifier.background(c.nav).navigationBarsPadding()) {
         Box(Modifier.fillMaxWidth().height(1.dp).background(c.border))
-        BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = NAV_BAR_PADDING)) {
-            SlidingPill(shown, maxWidth / sections.size)
-            Row(Modifier.fillMaxWidth().selectableGroup()) {
-                sections.forEachIndexed { index, section ->
-                    NavItem(section, isSelected = index == active, isLit = index == shown, Modifier.weight(1f))
-                }
+        Row(Modifier.fillMaxWidth().heightIn(min = NAV_HEIGHT).selectableGroup()) {
+            sections.forEachIndexed { index, section ->
+                NavItem(section, isSelected = index == active, isLit = index == shown, Modifier.weight(1f))
             }
         }
     }
 }
 
-/* Private: the pill behind the active icon; itemWidth is the width of one section. */
-@Composable
-private fun SlidingPill(active: Int, itemWidth: Dp) {
-    // which way the last change went; kept while the pill is still travelling
-    val motion = remember { NavMotion(active) }
-    motion.moveTo(active)
-    val isMovingRight = motion.isMovingRight
-    val left = itemWidth * active + (itemWidth - NAV_PILL_WIDTH) / 2
-    val right = left + NAV_PILL_WIDTH
-    // the edge on the side of the move goes first: the pill stretches, then gathers itself
-    val leftEdge by animateDpAsState(left, tween(if (isMovingRight) NAV_TRAIL_MS else NAV_LEAD_MS, easing = NavEasing), label = "nav-left")
-    val rightEdge by animateDpAsState(right, tween(if (isMovingRight) NAV_LEAD_MS else NAV_TRAIL_MS, easing = NavEasing), label = "nav-right")
-    Box(
-        Modifier
-            .padding(top = NAV_ITEM_PADDING)
-            .offset { IntOffset(leftEdge.roundToPx(), 0) }
-            .width(rightEdge - leftEdge)
-            .height(NAV_PILL_HEIGHT)
-            .background(Arancio.colors.accentSoft, ArancioShape.pill),
-    )
-}
-
 @Composable
 private fun NavItem(section: NavSection, isSelected: Boolean, isLit: Boolean, modifier: Modifier) {
     val c = Arancio.colors
-    val tint by animateColorAsState(if (isLit) c.text else c.textSecondary, tween(NAV_LEAD_MS), label = "nav-tint")
-    val scale by animateFloatAsState(if (isLit) NAV_ACTIVE_SCALE else 1f, tween(NAV_TRAIL_MS, easing = NavEasing), label = "nav-scale")
-    // no flash on touch: the pill sliding under the icon is the only answer
+    val tint by animateColorAsState(if (isLit) c.accentText else c.textSecondary, tween(NAV_COLOR_MS), label = "nav-tint")
+    // no flash on touch: the colour of the section is the only answer
     val interaction = remember { MutableInteractionSource() }
     Column(
         modifier
-            .heightIn(min = 48.dp)
-            .clip(ArancioShape.control)
+            .heightIn(min = NAV_HEIGHT)
             .selectable(selected = isSelected, interactionSource = interaction, indication = null, role = Role.Tab, onClick = section.open)
-            .padding(vertical = NAV_ITEM_PADDING),
+            .padding(vertical = 8.dp, horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(NAV_ITEM_PADDING),
+        verticalArrangement = Arrangement.spacedBy(NAV_ITEM_GAP, Alignment.CenterVertically),
     ) {
-        Box(Modifier.height(NAV_PILL_HEIGHT), contentAlignment = Alignment.Center) {
-            Icon(
-                section.icon,
-                contentDescription = null,
-                tint = tint,
-                modifier = Modifier.size(NAV_ICON_SIZE).graphicsLayer { scaleX = scale; scaleY = scale },
-            )
-        }
-        Text(section.label, style = MaterialTheme.typography.labelSmall, color = tint)
+        Icon(section.icon, contentDescription = null, tint = tint, modifier = Modifier.size(NAV_ICON_SIZE))
+        Text(section.label, style = ArancioType.nav, color = tint, textAlign = TextAlign.Center)
     }
 }
 

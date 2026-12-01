@@ -185,7 +185,8 @@ o modifica, la maggiore quando l'app raggiunge una nuova maturità. Ogni build d
 
 ## Sviluppo
 
-- Kotlin, Jetpack Compose, Material 3, stile "Arancio UI" (tema scuro caldo, IBM Plex Sans). Il colore principale
+- Kotlin, Jetpack Compose, Material 3, stile "Arancio UI" (tema chiaro caldo di serie, scuro dalle Impostazioni,
+  carattere di sistema Roboto). Il colore principale
   (Arancio, Viola, Rosso, Giallo, Blu o Verde) si sceglie in **Impostazioni → Aspetto** e cambia app, widget e icona.
 - SMB tramite [smbj](https://github.com/hierynomus/smbj), elenco delle condivisioni tramite
   [smbj-rpc](https://github.com/rapid7/smbj-rpc).
@@ -194,8 +195,6 @@ o modifica, la maggiore quando l'app raggiunge una nuova maturità. Ogni build d
 - Rilascio: a ogni push su `main` GitHub Actions compila l'APK firmato, crea la release e aggiorna il repository
   F-Droid (ramo `fdroid`). La chiave di firma non è nel repository: arriva dai secret `RELEASE_KEYSTORE_BASE64` e
   `RELEASE_KEYSTORE_PASSWORD`.
-
-Il font IBM Plex Sans è distribuito con licenza SIL Open Font License 1.1 (`fonts/OFL.txt`).
 
 ### Pulizia rapida
 

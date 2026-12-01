@@ -4,7 +4,7 @@
  * Only draws what GalleryViewModel knows and passes the user's choices back to it: no NAS access here. The photos
  * of an album are shown by GalleryScreen, with the same grid, mosaic and list of the whole gallery.
  *
- * Version: 1.25.0
+ * Version: 1.29.0
  */
 package io.github.thamichele.smbcommander.gallery
 
@@ -106,9 +106,9 @@ internal fun albumTitle(state: GalleryState, path: String): String {
  */
 @Composable
 internal fun GalleryTabs(tab: GalleryTab, vm: GalleryViewModel) {
-    ToolButton(AppIcons.Image, "Foto", vm::openPhotos, isPrimary = tab == GalleryTab.Photos)
-    ToolButton(AppIcons.Video, "Video", vm::openVideos, isPrimary = tab == GalleryTab.Videos)
-    ToolButton(AppIcons.Folder, "Album", vm::openAlbums, isPrimary = tab == GalleryTab.Albums)
+    ToolButton(AppIcons.Image, "Foto", vm::openPhotos, isSelected = tab == GalleryTab.Photos)
+    ToolButton(AppIcons.Video, "Video", vm::openVideos, isSelected = tab == GalleryTab.Videos)
+    ToolButton(AppIcons.Folder, "Album", vm::openAlbums, isSelected = tab == GalleryTab.Albums)
 }
 
 /**
