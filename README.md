@@ -37,8 +37,10 @@ ma hanno problemi che nell'uso di tutti i giorni pesano:
   nessun altro l'abbia modificato nel frattempo, e il caricamento passa da un file temporaneo, così un'interruzione
   non rovina mai l'originale.
 - **Musica**: tocca un brano e parte in streaming dal NAS, seguito dagli altri brani della cartella. Un piccolo lettore
-  resta in basso su ogni schermata (toccalo per la barra di avanzamento), e la musica continua con lo schermo spento,
-  con i comandi nella notifica, sulla schermata di blocco e dalle cuffie; staccando le cuffie si mette in pausa.
+  resta in basso su ogni schermata; toccalo per il lettore a schermo pieno (copertina, linea del tempo, ±10 s, coda).
+  La musica continua con lo schermo spento, con i comandi nella notifica, sulla schermata di blocco e dalle cuffie;
+  staccando le cuffie si mette in pausa. Il lettore resta attivo solo mentre serve: dopo 10 minuti di pausa o alla
+  fine dei brani si chiude da solo.
 - **Anteprime di PDF e copertine**: negli elenchi i PDF (fino a 30 MB) mostrano la prima pagina e le canzoni la
   copertina dell'album salvata nel file, con lo stesso sistema di cache delle foto.
 - **Archivi ZIP**: un file `.zip` sul NAS si apre come una cartella senza scaricarlo (viaggia solo l'indice). Un file

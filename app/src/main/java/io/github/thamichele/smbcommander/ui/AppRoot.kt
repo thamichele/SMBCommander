@@ -115,7 +115,29 @@ fun AppRoot(vm: AppViewModel, onExit: () -> Unit) {
         }
     }
 
+    MusicPlayerOverlay(vm)
     prompt?.let { SyncPromptDialog(it, vm) }
+}
+
+/* Private: the music player over the whole screen, bar of the sections included, while it is open and a song is there. */
+@Composable
+private fun MusicPlayerOverlay(vm: AppViewModel) {
+    val isOpen by vm.musicPlayerOpen.collectAsStateWithLifecycle()
+    val music by vm.music.collectAsStateWithLifecycle()
+    if (!isOpen || !music.active) return
+    val actions = remember(vm) {
+        MusicPlayerActions(
+            onToggle = vm::musicToggle,
+            onNext = vm::musicNext,
+            onPrevious = vm::musicPrevious,
+            onSeek = vm::musicSeek,
+            onSeekBy = vm::musicSeekBy,
+            onPlayAt = vm::musicPlayAt,
+            onHide = { vm.showMusicPlayer(false) },
+            onClose = vm::musicStop,
+        )
+    }
+    MusicPlayerScreen(music, actions)
 }
 
 /* Shows the messages of the view model and opens or shares the files it hands over. */
@@ -164,9 +186,7 @@ private fun BoxScope.Overlays(vm: AppViewModel, showMusic: Boolean) {
             music,
             onToggle = vm::musicToggle,
             onNext = vm::musicNext,
-            onPrevious = vm::musicPrevious,
-            onSeek = vm::musicSeek,
-            onClose = vm::musicStop,
+            onOpen = { vm.showMusicPlayer(true) },
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = if (jobs.isNotEmpty() || transfer != null) 120.dp else 0.dp),
         )
     }
