@@ -1525,6 +1525,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun playMusic(entry: RemoteEntry) {
         val songs = _browser.value.visible.filter { it.isAudio }.ifEmpty { listOf(entry) }
+        // a player left open by music that closed itself does not jump up again: the mini player opens it
+        _musicPlayerOpen.value = false
         app.music.play(songs, songs.indexOf(entry).coerceAtLeast(0))
     }
 
@@ -1558,7 +1560,38 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      *
      * Return: nothing.
      */
-    fun musicStop() = app.music.stop()
+    fun musicStop() {
+        _musicPlayerOpen.value = false
+        app.music.stop()
+    }
+    /**
+     * musicPlayAt() - plays another song of the queue
+     * @param index the song, as counted in the queue
+     *
+     * Return: nothing.
+     */
+    fun musicPlayAt(index: Int) = app.music.playAt(index)
+    /**
+     * musicSeekBy() - moves within the song playing by a step
+     * @param deltaMs how far, in milliseconds; negative goes back
+     *
+     * Return: nothing.
+     */
+    fun musicSeekBy(deltaMs: Long) = app.music.seekBy(deltaMs)
+
+    private val _musicPlayerOpen = MutableStateFlow(false)
+    /** Whether the music player covers the screen; the mini player opens it. */
+    val musicPlayerOpen: StateFlow<Boolean> = _musicPlayerOpen.asStateFlow()
+
+    /**
+     * showMusicPlayer() - opens or closes the music player over the screen of the moment
+     * @param isOpen true to open it
+     *
+     * Return: nothing.
+     */
+    fun showMusicPlayer(isOpen: Boolean) {
+        _musicPlayerOpen.value = isOpen
+    }
 
     // --- ZIP archives ---------------------------------------------------------------------------------------------
 

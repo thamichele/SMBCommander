@@ -3,6 +3,15 @@
 Storia delle versioni di SMBCommander, la più recente in alto. Le versioni fino alla 1.19.0 sono descritte nelle
 [release su GitHub](https://github.com/thamichele/SMBCommander/releases).
 
+## 1.31.0 — 2026-12-09
+- Nuovo lettore audio a schermo pieno, come il lettore video: copertina del brano (o una grande nota), titolo e
+  cartella, linea del tempo, e la stessa fila di pulsanti (precedente, −10 s, Play/Pausa, +10 s, successivo); sotto,
+  i brani in coda, da toccare per farli partire. Si apre toccando il piccolo lettore in basso; la freccia lo
+  nasconde lasciando la musica, la X la ferma
+- La musica continua a schermo spento e ad app chiusa solo mentre c'è qualcosa in riproduzione: dopo 10 minuti di
+  pausa, alla fine dei brani o premendo la X il lettore si chiude da solo, con la sua notifica, e non resta nulla
+  attivo in background
+
 ## 1.30.0 — 2026-12-01
 - Nuova regola dello stile Arancio UI: il contenuto non tocca mai la barra in alto. In ogni schermata (File, Le mie
   cartelle, Galleria e album, Pulizia rapida, Impostazioni, Backup, Collega il NAS, cestino, archivi, «Salva sul NAS» e

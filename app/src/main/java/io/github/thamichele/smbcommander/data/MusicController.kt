@@ -1,9 +1,10 @@
 /*
  * MusicController.kt - the link between the screens and the music player service
  *
- * Starts and controls MusicService and turns its state into what the mini player shows.
+ * Starts and controls MusicService and turns its state into what the mini player and the music player show. When
+ * the service closes (long pause, end of the queue, stop) the controller lets go of it and the players disappear.
  *
- * Version: 1.28.6
+ * Version: 1.31.0
  */
 package io.github.thamichele.smbcommander.data
 
@@ -30,10 +31,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
-/** What the mini player shows. */
+/** What the mini player and the music player show. */
 data class MusicState(
     val title: String = "",
     val subtitle: String = "",
+    val folder: String = "",
+    val queue: List<String> = emptyList(),
     val playing: Boolean = false,
     val buffering: Boolean = false,
     val position: Long = 0,
@@ -90,6 +93,27 @@ class MusicController(private val context: Context) {
      */
     fun previous() = withController { it.seekToPreviousMediaItem() }
     /**
+     * playAt() - plays a song of the queue from its start
+     * @param index the song, as counted in [MusicState.queue]
+     *
+     * Return: nothing.
+     */
+    fun playAt(index: Int) = withController {
+        if (index !in 0 until it.mediaItemCount) return@withController
+        it.seekTo(index, 0)
+        it.play()
+    }
+    /**
+     * seekBy() - moves inside the song by a step
+     * @param deltaMs how far, in milliseconds; negative goes back
+     *
+     * Return: nothing.
+     */
+    fun seekBy(deltaMs: Long) = withController {
+        val end = it.duration.takeIf { d -> d > 0 } ?: Long.MAX_VALUE
+        it.seekTo((it.currentPosition + deltaMs).coerceIn(0, end))
+    }
+    /**
      * seek() - jumps inside the song
      * @param position where, in milliseconds
      *
@@ -102,9 +126,11 @@ class MusicController(private val context: Context) {
      *
      * Return: nothing.
      */
-    fun stop() = withController {
-        it.stop()
-        it.clearMediaItems()
+    fun stop() {
+        // nothing to stop without a controller: connecting now would only start the service for nothing
+        val c = controller ?: return
+        c.stop()
+        c.clearMediaItems()
     }
 
     private fun itemOf(song: RemoteEntry): MediaItem {
@@ -127,7 +153,12 @@ class MusicController(private val context: Context) {
         if (connecting) return
         connecting = true
         val token = SessionToken(context, ComponentName(context, MusicService::class.java))
-        val future = MediaController.Builder(context, token).buildAsync()
+        val future = MediaController.Builder(context, token)
+            // the service closed itself (long pause, end of the queue): let it go, the players disappear
+            .setListener(object : MediaController.Listener {
+                override fun onDisconnected(controller: MediaController) = released(controller)
+            })
+            .buildAsync()
         future.addListener({
             connecting = false
             val c = runCatching { future.get() }.getOrNull()
@@ -145,17 +176,31 @@ class MusicController(private val context: Context) {
         }, ContextCompat.getMainExecutor(context))
     }
 
+    /* Private: the service let this controller go: forget it, so the next song starts the service again. */
+    private fun released(c: MediaController) {
+        if (controller !== c) return
+        controller = null
+        ticker?.cancel()
+        c.release()
+        _state.value = MusicState()
+    }
+
     private fun publish() {
         val c = controller ?: return
         val meta = c.mediaMetadata
-        val cover = meta.artworkData?.let { bytes ->
+        val previous = _state.value
+        // decoded once per song, not at every change of the player
+        val sameSong = previous.title == meta.title?.toString() && previous.cover != null
+        val cover = if (sameSong) previous.cover else meta.artworkData?.let { bytes ->
             runCatching {
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = 2 })
             }.getOrNull()
         }
-        val previous = _state.value
         _state.value = MusicState(
             title = meta.title?.toString().orEmpty(),
+            // the folder set by itemOf(), not the artist the file itself may name
+            folder = c.currentMediaItem?.mediaMetadata?.artist?.toString().orEmpty(),
+            queue = List(c.mediaItemCount) { c.getMediaItemAt(it).mediaMetadata.title?.toString().orEmpty() },
             subtitle = listOfNotNull(meta.artist?.toString(), meta.albumTitle?.toString()).distinct().joinToString(" · "),
             playing = c.isPlaying,
             buffering = c.playbackState == Player.STATE_BUFFERING,
@@ -163,17 +208,21 @@ class MusicController(private val context: Context) {
             duration = c.duration.takeIf { it > 0 } ?: 0,
             index = c.currentMediaItemIndex,
             count = c.mediaItemCount,
-            // decoded once per song, not at every tick
-            cover = if (previous.title == meta.title?.toString() && previous.cover != null) previous.cover else cover,
+            cover = cover,
             error = c.playerError?.let { "Non riesco a riprodurre il brano: ${it.errorCodeName}" },
         )
         if (c.isPlaying && ticker?.isActive != true) {
             ticker = scope.launch {
                 while (isActive && controller?.isPlaying == true) {
-                    delay(500)
+                    delay(TICK_MS)
                     _state.value = _state.value.copy(position = controller?.currentPosition?.coerceAtLeast(0) ?: 0)
                 }
             }
         }
+    }
+
+    private companion object {
+        /** How often the position moves while a song plays: twice a second. */
+        const val TICK_MS = 500L
     }
 }
