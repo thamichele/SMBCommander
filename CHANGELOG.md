@@ -3,6 +3,11 @@
 Storia delle versioni di SMBCommander, la più recente in alto. Le versioni fino alla 1.19.0 sono descritte nelle
 [release su GitHub](https://github.com/thamichele/SMBCommander/releases).
 
+## 1.31.1 — 2026-12-09
+- Tema scuro: alcune scritte restavano nere sul fondo scuro (titoli del lettore audio, schermata di blocco, finestra
+  delle eliminazioni e altre parti disegnate fuori dalle schermate normali). Ora ogni scritta e icona senza un colore
+  suo prende il colore del testo del tema, chiaro sul tema scuro e scuro sul tema chiaro
+
 ## 1.31.0 — 2026-12-09
 - Nuovo lettore audio a schermo pieno, come il lettore video: copertina del brano (o una grande nota), titolo e
   cartella, linea del tempo, e la stessa fila di pulsanti (precedente, −10 s, Play/Pausa, +10 s, successivo); sotto,

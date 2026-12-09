@@ -7,7 +7,7 @@
  * songs of the queue. Draws only; the player is MusicController's, which
  * keeps playing with the screen off while a song plays.
  *
- * Version: 1.31.0
+ * Version: 1.31.1
  */
 package io.github.thamichele.smbcommander.ui
 

@@ -3,7 +3,7 @@
  *
  * Every screen reads its colours and shapes from here, never from literal values.
  *
- * Version: 1.29.0
+ * Version: 1.31.1
  */
 package io.github.thamichele.smbcommander.ui.theme
 
@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.foundation.text.selection.TextSelectionColors
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
@@ -292,7 +293,12 @@ fun ArancioTheme(forceDark: Boolean? = null, content: @Composable () -> Unit) {
     }
     val selection = remember(c) { TextSelectionColors(handleColor = c.accent, backgroundColor = c.accent.copy(alpha = 0.30f)) }
     CompositionLocalProvider(LocalArancio provides c, LocalTextSelectionColors provides selection) {
-        MaterialTheme(colorScheme = scheme, typography = ArancioTypography, shapes = ArancioShapes, content = content)
+        MaterialTheme(colorScheme = scheme, typography = ArancioTypography, shapes = ArancioShapes) {
+            // the colour of every text and icon that names none: the text of the theme, light on the dark one. Without
+            // it what is drawn outside a Scaffold or a Surface (custom dialogs, the music player, the lock screen)
+            // stays black, unreadable on the dark theme
+            CompositionLocalProvider(LocalContentColor provides c.text, content = content)
+        }
     }
 }
 
