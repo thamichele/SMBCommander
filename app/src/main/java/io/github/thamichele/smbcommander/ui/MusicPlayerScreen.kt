@@ -7,7 +7,7 @@
  * songs of the queue. Draws only; the player is MusicController's, which
  * keeps playing with the screen off while a song plays.
  *
- * Version: 1.31.0
+ * Version: 1.31.1
  */
 package io.github.thamichele.smbcommander.ui
 
@@ -36,11 +36,13 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -98,6 +100,16 @@ class MusicPlayerActions(
 @Composable
 fun MusicPlayerScreen(music: MusicState, actions: MusicPlayerActions) {
     BackHandler(onBack = actions.onHide)
+    // drawn outside the Scaffold, which is what gives the other screens their text colour: without this the
+    // titles would be black, unreadable on the dark theme
+    CompositionLocalProvider(LocalContentColor provides Arancio.colors.text) {
+        PlayerBody(music, actions)
+    }
+}
+
+/* Private: header, then everything else in one list that scrolls on a short screen. */
+@Composable
+private fun PlayerBody(music: MusicState, actions: MusicPlayerActions) {
     Column(
         Modifier
             .fillMaxSize()
