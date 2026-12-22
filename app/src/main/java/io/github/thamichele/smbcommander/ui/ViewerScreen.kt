@@ -8,7 +8,7 @@
  * a video page is drawn by VideoPage.kt with the player of VideoPlayerState.kt.
  * It reads the NAS only through the image loader and the player.
  *
- * Version: 1.23.0
+ * Version: 1.31.2
  */
 package io.github.thamichele.smbcommander.ui
 
@@ -317,7 +317,7 @@ private fun DeleteFromNasDialog(entry: RemoteEntry, onDismiss: () -> Unit, onCon
 private fun ZoomableImage(entry: RemoteEntry, onTap: () -> Unit) {
     var scale by remember { mutableFloatStateOf(MIN_ZOOM) }
     var offset by remember { mutableStateOf(Offset.Zero) }
-    val state = rememberTransformableState { zoom, pan, _ ->
+    val state = rememberTransformableState { _, zoom, pan, _ ->
         scale = (scale * zoom).coerceIn(MIN_ZOOM, MAX_ZOOM)
         offset = if (scale == MIN_ZOOM) Offset.Zero else offset + pan
     }

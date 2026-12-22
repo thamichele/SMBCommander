@@ -4,7 +4,7 @@
  * Only draws what GalleryViewModel knows and passes the user's choices back to it: no NAS access here. The photos
  * of an album are shown by GalleryScreen, with the same grid, mosaic and list of the whole gallery.
  *
- * Version: 1.30.0
+ * Version: 1.31.2
  */
 package io.github.thamichele.smbcommander.gallery
 
@@ -17,8 +17,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -58,7 +56,6 @@ import io.github.thamichele.smbcommander.ui.EmptyState
 import io.github.thamichele.smbcommander.ui.GhostButton
 import io.github.thamichele.smbcommander.ui.NameDialog
 import io.github.thamichele.smbcommander.ui.PageHeader
-import io.github.thamichele.smbcommander.ui.Pill
 import io.github.thamichele.smbcommander.ui.PrimaryButton
 import io.github.thamichele.smbcommander.ui.SectionLabel
 import io.github.thamichele.smbcommander.ui.ToolButton

@@ -3,7 +3,7 @@
  *
  * Off unless turned on in the settings; asks Android's biometric prompt and covers the app until it answers.
  *
- * Version: 1.28.6
+ * Version: 1.31.2
  */
 package io.github.thamichele.smbcommander.ui
 
@@ -21,8 +21,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text

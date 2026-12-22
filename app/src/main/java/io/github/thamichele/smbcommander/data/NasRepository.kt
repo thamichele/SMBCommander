@@ -5,7 +5,7 @@
  * settings
  * is CredentialStore's job.
  *
- * Version: 1.28.6
+ * Version: 1.31.2
  */
 package io.github.thamichele.smbcommander.data
 
@@ -156,7 +156,7 @@ class NasRepository(private val credentials: CredentialStore) {
         val old = id?.let { known -> credentials.otherNas().find { it.id == known } }
         val keepPassword = old != null && server.password.isEmpty() &&
             old.server.host == server.host && old.server.username == server.username
-        val full = if (keepPassword) server.copy(password = old!!.server.password) else server
+        val full = if (keepPassword) server.copy(password = old.server.password) else server
         val fs = SmbNasFileSystem(full.copy(serverId = ""))
         try {
             fs.connect()

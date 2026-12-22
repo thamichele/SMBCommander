@@ -3,7 +3,7 @@
  *
  * Draws only; the player is MusicController's. A tap opens MusicPlayerScreen.
  *
- * Version: 1.31.0
+ * Version: 1.31.2
  */
 package io.github.thamichele.smbcommander.ui
 
@@ -20,6 +20,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -66,7 +67,7 @@ fun MiniPlayer(
             Box(Modifier.size(COVER).clip(ArancioShape.control).background(c.media.copy(alpha = 0.15f)), contentAlignment = Alignment.Center) {
                 val cover = music.cover
                 if (cover != null) {
-                    Image(cover.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(COVER))
+                    Image(remember(cover) { cover.asImageBitmap() }, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(COVER))
                 } else {
                     Icon(AppIcons.Music, contentDescription = null, tint = c.media, modifier = Modifier.size(22.dp))
                 }

@@ -3,7 +3,7 @@
  *
  * Every screen reads its colours and shapes from here, never from literal values.
  *
- * Version: 1.31.1
+ * Version: 1.31.2
  */
 package io.github.thamichele.smbcommander.ui.theme
 
@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.foundation.text.selection.TextSelectionColors
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
@@ -25,7 +26,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.getValue
@@ -37,6 +37,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 /**
  * "Arancio UI" tokens (direttive-ui.md of the design canvas): warm greys, a main colour chosen in the settings
@@ -263,34 +264,12 @@ private val ArancioShapes = Shapes(
 @Composable
 fun ArancioTheme(forceDark: Boolean? = null, content: @Composable () -> Unit) {
     val context = LocalContext.current
-    val accent by remember(context) { AccentStore.state(context) }.collectAsState()
-    val chosenDark by remember(context) { ThemeStore.state(context) }.collectAsState()
+    val accent by remember(context) { AccentStore.state(context) }.collectAsStateWithLifecycle()
+    val chosenDark by remember(context) { ThemeStore.state(context) }.collectAsStateWithLifecycle()
     val dark = forceDark ?: chosenDark
     val c = remember(dark, accent) { arancioColors(dark, accent) }
     if (forceDark == null) LaunchedEffect(dark) { (context as? ComponentActivity)?.showBars(dark, c.background) }
-    val scheme = if (dark) {
-        darkColorScheme(
-            primary = c.accent, onPrimary = c.onAccent, primaryContainer = c.accentSoft, onPrimaryContainer = c.text,
-            secondary = c.accentText, onSecondary = c.onAccent,
-            background = c.background, onBackground = c.text,
-            surface = c.background, onSurface = c.text, surfaceVariant = c.surface, onSurfaceVariant = c.textSecondary,
-            surfaceContainerLowest = c.background, surfaceContainerLow = c.surface, surfaceContainer = c.surface,
-            surfaceContainerHigh = c.surfaceRaised, surfaceContainerHighest = c.surfaceRaised,
-            outline = c.borderStrong, outlineVariant = c.border, error = c.danger, onError = c.background,
-            inverseSurface = c.surfaceRaised, inverseOnSurface = c.text, inversePrimary = c.accentText,
-        )
-    } else {
-        lightColorScheme(
-            primary = c.accent, onPrimary = c.onAccent, primaryContainer = c.accentSoft, onPrimaryContainer = c.text,
-            secondary = c.accentText, onSecondary = c.onAccent,
-            background = c.background, onBackground = c.text,
-            surface = c.background, onSurface = c.text, surfaceVariant = c.surface, onSurfaceVariant = c.textSecondary,
-            surfaceContainerLowest = c.surface, surfaceContainerLow = c.surface, surfaceContainer = c.surface,
-            surfaceContainerHigh = c.surfaceRaised, surfaceContainerHighest = c.surfaceRaised,
-            outline = c.borderStrong, outlineVariant = c.border, error = c.danger, onError = c.background,
-            inverseSurface = c.surfaceRaised, inverseOnSurface = c.text, inversePrimary = c.accentText,
-        )
-    }
+    val scheme = remember(dark, c) { colorScheme(dark, c) }
     val selection = remember(c) { TextSelectionColors(handleColor = c.accent, backgroundColor = c.accent.copy(alpha = 0.30f)) }
     CompositionLocalProvider(LocalArancio provides c, LocalTextSelectionColors provides selection) {
         MaterialTheme(colorScheme = scheme, typography = ArancioTypography, shapes = ArancioShapes) {
@@ -300,6 +279,27 @@ fun ArancioTheme(forceDark: Boolean? = null, content: @Composable () -> Unit) {
             CompositionLocalProvider(LocalContentColor provides c.text, content = content)
         }
     }
+}
+
+/*
+ * Private: the Material colours from those of the rules. Light and dark differ only in the lowest container: the ground
+ * itself on the dark theme, the surface on the light one. Made once per theme, so the screens do not all redraw
+ * whenever the theme is composed again.
+ */
+private fun colorScheme(dark: Boolean, c: ArancioColors): ColorScheme {
+    val base = if (dark) darkColorScheme() else lightColorScheme()
+    return base.copy(
+        primary = c.accent, onPrimary = c.onAccent, primaryContainer = c.accentSoft, onPrimaryContainer = c.text,
+        secondary = c.accentText, onSecondary = c.onAccent,
+        background = c.background, onBackground = c.text,
+        surface = c.background, onSurface = c.text, surfaceVariant = c.surface, onSurfaceVariant = c.textSecondary,
+        // darkColorScheme() and lightColorScheme() tint surfaces with their primary: here it is the main colour
+        surfaceTint = c.accent,
+        surfaceContainerLowest = if (dark) c.background else c.surface, surfaceContainerLow = c.surface,
+        surfaceContainer = c.surface, surfaceContainerHigh = c.surfaceRaised, surfaceContainerHighest = c.surfaceRaised,
+        outline = c.borderStrong, outlineVariant = c.border, error = c.danger, onError = c.background,
+        inverseSurface = c.surfaceRaised, inverseOnSurface = c.text, inversePrimary = c.accentText,
+    )
 }
 
 /* Private: system bars with icons that read on the ground of the app, and the window in the same colour. */

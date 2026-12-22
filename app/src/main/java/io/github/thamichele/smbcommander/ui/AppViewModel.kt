@@ -4,12 +4,13 @@
  * Navigation, folders, file operations, editing, transfers, the bin and the settings. The NAS work itself is done by
  * the core module and by the stores of SmbCommanderApp.
  *
- * Version: 1.28.6
+ * Version: 1.31.2
  */
 package io.github.thamichele.smbcommander.ui
 
 import android.app.Application
 import android.net.Uri
+import android.os.SystemClock
 import android.provider.DocumentsContract
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -21,50 +22,51 @@ import io.github.thamichele.smbcommander.core.DeletedPhotos
 import io.github.thamichele.smbcommander.core.EditSession
 import io.github.thamichele.smbcommander.core.EditSync
 import io.github.thamichele.smbcommander.core.FileTrash
-import io.github.thamichele.smbcommander.core.RandomReader
-import io.github.thamichele.smbcommander.core.ZipArchive
-import io.github.thamichele.smbcommander.core.ZipExtract
 import io.github.thamichele.smbcommander.core.FolderScan
 import io.github.thamichele.smbcommander.core.Integrity
 import io.github.thamichele.smbcommander.core.MultiNasFileSystem
 import io.github.thamichele.smbcommander.core.NasServer
 import io.github.thamichele.smbcommander.core.NasShares
+import io.github.thamichele.smbcommander.core.Progress
+import io.github.thamichele.smbcommander.core.RandomReader
 import io.github.thamichele.smbcommander.core.RemoteEntry
 import io.github.thamichele.smbcommander.core.RemotePath
 import io.github.thamichele.smbcommander.core.SyncDecision
 import io.github.thamichele.smbcommander.core.TransferLog
 import io.github.thamichele.smbcommander.core.Transfers
+import io.github.thamichele.smbcommander.core.ZipArchive
+import io.github.thamichele.smbcommander.core.ZipExtract
 import io.github.thamichele.smbcommander.core.unlessGone
-import io.github.thamichele.smbcommander.data.OtherNas
-import io.github.thamichele.smbcommander.data.SavedFolder
 import io.github.thamichele.smbcommander.data.FoundNas
 import io.github.thamichele.smbcommander.data.MusicState
 import io.github.thamichele.smbcommander.data.NasFinder
-import io.github.thamichele.smbcommander.data.WakeOnLan
+import io.github.thamichele.smbcommander.data.OtherNas
 import io.github.thamichele.smbcommander.data.PhoneUploads
-import io.github.thamichele.smbcommander.data.isAudio
+import io.github.thamichele.smbcommander.data.SavedFolder
 import io.github.thamichele.smbcommander.data.ShareCache
 import io.github.thamichele.smbcommander.data.TransferJob
+import io.github.thamichele.smbcommander.data.WakeOnLan
+import io.github.thamichele.smbcommander.data.isAudio
 import io.github.thamichele.smbcommander.data.isMedia
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import java.io.ByteArrayInputStream
-import java.io.File
-import java.util.UUID
 
 sealed interface Screen {
     data object Setup : Screen
@@ -158,18 +160,24 @@ data class BrowserState(
     /** What the list shows: hidden and system entries filtered out, search applied, folders first. Worked out once. */
     val visible: List<RemoteEntry> by lazy {
         if (showingDeep) return@lazy deepResults
-        val filtered = entries.filter { e ->
-            (showHidden || !(e.name.startsWith(".") || e.name.startsWith("@"))) &&
-                (query.isBlank() || e.name.contains(query.trim(), ignoreCase = true))
+        val needle = query.trim()
+        // each name is lowered once, not at every comparison of the sort
+        val keyed = entries.mapNotNull { e ->
+            val shown = (showHidden || !(e.name.startsWith(".") || e.name.startsWith("@"))) &&
+                (needle.isEmpty() || e.name.contains(needle, ignoreCase = true))
+            if (shown) SortKey(e, e.name.lowercase()) else null
         }
         val order = when (sort) {
-            SortMode.Name -> compareBy<RemoteEntry> { it.name.lowercase() }
-            SortMode.Date -> compareByDescending { it.modified }
-            SortMode.Size -> compareByDescending<RemoteEntry> { it.size }.thenBy { it.name.lowercase() }
+            SortMode.Name -> compareBy<SortKey> { it.name }
+            SortMode.Date -> compareByDescending { it.entry.modified }
+            SortMode.Size -> compareByDescending<SortKey> { it.entry.size }.thenBy { it.name }
         }
-        filtered.sortedWith(compareByDescending<RemoteEntry> { it.isDirectory }.then(order))
+        keyed.sortedWith(compareByDescending<SortKey> { it.entry.isDirectory }.then(order)).map { it.entry }
     }
 }
+
+/* Private: an entry of the list with its name in lowercase, worked out once for the sort. */
+private class SortKey(val entry: RemoteEntry, val name: String)
 
 /** Entries waiting for "Incolla qui" in another folder. */
 data class Clipboard(val entries: List<RemoteEntry>, val move: Boolean)
@@ -1350,9 +1358,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         try {
             repo.io { fs ->
                 val sent = (resolver.openOutputStream(uri) ?: error("Impossibile scrivere il file")).use { out ->
-                    Integrity.download(fs, entry.share, entry.path, out) { done, total ->
-                        _transfer.value = Transfer("Scarico ${entry.name}", done, total)
-                    }
+                    Integrity.download(fs, entry.share, entry.path, out, showProgress("Scarico ${entry.name}"))
                 }
                 // read back what the phone stored: a copy that differs is removed, never left looking complete
                 _transfer.value = Transfer("Verifico ${entry.name}", -1, -1)
@@ -1671,6 +1677,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val local = File(dir, item.name)
         try {
             withContext(Dispatchers.IO) {
+                val progress = showProgress("Estraggo ${item.name}")
                 zip.open(item).use { input ->
                     local.outputStream().use { out ->
                         val buffer = ByteArray(64 * 1024)
@@ -1680,7 +1687,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             if (n < 0) break
                             out.write(buffer, 0, n)
                             done += n
-                            _transfer.value = Transfer("Estraggo ${item.name}", done, item.size)
+                            progress(done, item.size)
                         }
                     }
                 }
@@ -1847,9 +1854,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val session = repo.io { fs ->
                 dir.mkdirs()
                 val sent = local.outputStream().use { out ->
-                    Integrity.download(fs, entry.share, entry.path, out) { done, total ->
-                        _transfer.value = Transfer("Apro ${entry.name}", done, total)
-                    }
+                    Integrity.download(fs, entry.share, entry.path, out, showProgress("Apro ${entry.name}"))
                 }
                 val stored = EditSync.sha256(local)
                 if (stored != sent) throw Integrity.mismatch(entry.name, "la copia sul telefono è diversa")
@@ -1902,9 +1907,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     val local = File(dir, uniqueName(entry.name, used))
                     val label = if (files.size == 1) "Preparo ${entry.name}" else "Preparo ${i + 1} di ${files.size}: ${entry.name}"
                     val sent = local.outputStream().use { out ->
-                        Integrity.download(fs, entry.share, entry.path, out) { done, total ->
-                            _transfer.value = Transfer(label, done, total)
-                        }
+                        Integrity.download(fs, entry.share, entry.path, out, showProgress(label))
                     }
                     if (EditSync.sha256(local) != sent) throw Integrity.mismatch(entry.name, "la copia sul telefono è diversa")
                     local
@@ -2049,9 +2052,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         try {
             val hash = knownHash ?: withContext(Dispatchers.IO) { EditSync.sha256(session.localFile) }
             val result = repo.io { fs ->
-                EditSync.safeOverwrite(fs, session.share, target, session.localFile) { done, total ->
-                    _transfer.value = Transfer("Salvo $name sul NAS", done, total)
-                }
+                EditSync.safeOverwrite(fs, session.share, target, session.localFile, showProgress("Salvo $name sul NAS"))
             }
             sessions.put(
                 session.copy(
@@ -2117,7 +2118,24 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (text.isNotEmpty()) message(text)
     }
 
+    /*
+     * Private: the progress of a download or upload as the bar over the screen shows it. The NAS reports every block,
+     * hundreds of times a second on a fast network: the bar moves at most four times a second, and at the end.
+     */
+    private fun showProgress(label: String): Progress {
+        var shownAt = 0L
+        return { done, total ->
+            val now = SystemClock.elapsedRealtime()
+            if (done == total || now - shownAt >= PROGRESS_EVERY_MS) {
+                shownAt = now
+                _transfer.value = Transfer(label, done, total)
+            }
+        }
+    }
+
     private companion object {
+        /** How often the progress bar of a download or upload moves at most: four times a second. */
+        const val PROGRESS_EVERY_MS = 250L
         /** Unchanged copies are forgotten after a week: the editor is long closed by then. */
         const val KEEP_UNCHANGED_MS = 7L * 24 * 60 * 60 * 1000
         /** Folders whose scroll position is remembered; past this the memory starts again, it only saves a scroll. */
