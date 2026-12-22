@@ -3,7 +3,7 @@
  *
  * Draws the cards, the tabs and the duplicates side by side; every decision is CleanupViewModel's.
  *
- * Version: 1.30.0
+ * Version: 1.31.2
  */
 package io.github.thamichele.smbcommander.gallery
 
@@ -34,12 +34,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -235,7 +233,7 @@ private fun CleanupBody(
             Box(Modifier.fillMaxSize().background(rememberShimmer(), ArancioShape.card))
         state.tab == CleanupTab.Duplicates -> DuplicatesBody(state, sameContent, vm, appVm, reload)
         top == null && state.tab == CleanupTab.Others && state.othersKind != null -> Done(
-            title = "Niente in «${state.othersKind?.label}»",
+            title = "Niente in «${state.othersKind.label}»",
             text = if (state.sorting > 0) "Sto ancora dividendo le foto per tipo: quelle trovate compariranno qui man mano."
             else "In questo gruppo hai visto tutto. Il riconoscimento è approssimativo: qualche foto può essere finita in un altro gruppo.",
             othersLeft = state.othersLeft > 0,

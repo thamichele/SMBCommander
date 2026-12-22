@@ -5,7 +5,7 @@
  * what the gallery already knows: it never talks to the NAS and never renames or rearranges a folder. Moving the
  * photos is the job of Transfers, listing the folders that of GalleryIndex.
  *
- * Version: 1.20.0
+ * Version: 1.31.2
  */
 package io.github.thamichele.smbcommander.core
 
@@ -92,7 +92,11 @@ object Albums {
      *
      * Return: true when the folder of [path] is [album]; photos in its subfolders belong to other albums.
      */
-    fun holds(album: String, path: String): Boolean = path.substringBeforeLast('/', "") == album
+    fun holds(album: String, path: String): Boolean {
+        // the folder of the path, compared in place: this runs for every photo whenever an album is shown
+        val cut = path.lastIndexOf('/')
+        return if (cut < 0) album.isEmpty() else cut == album.length && path.startsWith(album)
+    }
 
     private fun isDated(root: String, dir: String): Boolean {
         val name = nameOf(root, dir)

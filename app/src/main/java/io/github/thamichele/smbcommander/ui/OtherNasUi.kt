@@ -4,7 +4,7 @@
  * Shows the NAS added next to the main one and lets the user add, change or forget them. Connecting, saving and
  * encrypting the password is the job of AppViewModel and NasRepository; this file only draws.
  *
- * Version: 1.26.0
+ * Version: 1.31.2
  */
 package io.github.thamichele.smbcommander.ui
 
@@ -36,8 +36,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle

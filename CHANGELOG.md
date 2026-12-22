@@ -3,6 +3,22 @@
 Storia delle versioni di SMBCommander, la più recente in alto. Le versioni fino alla 1.19.0 sono descritte nelle
 [release su GitHub](https://github.com/thamichele/SMBCommander/releases).
 
+## 1.31.2 — 2026-12-22
+Solo ottimizzazioni del codice: nessuna funzione nuova, nulla cambia in ciò che si vede.
+- Barra di avanzamento di download, apertura, condivisione, estrazione da ZIP e salvataggio sul NAS aggiornata al
+  massimo quattro volte al secondo invece che a ogni blocco ricevuto: meno lavoro per lo schermo e meno batteria
+  durante i trasferimenti veloci
+- Musica: con lo schermo spento o l'app in background la posizione del brano non viene più aggiornata due volte al
+  secondo (riprende appena si torna nell'app); i titoli della coda vengono riletti solo quando la coda cambia; la
+  copertina non viene più ridisegnata a ogni aggiornamento della posizione
+- Pulizia delle cache di miniature e anteprime video: data e dimensione di ogni file lette una volta sola invece che
+  a ogni confronto dell'ordinamento (decine di migliaia di letture in meno con la cache piena)
+- Elenco dei file: ogni nome viene convertito in minuscolo una volta sola per ordinare, non a ogni confronto
+- Galleria: confronti di cartelle e album senza creare stringhe nuove per ogni foto
+- Tema: i colori vengono calcolati una volta per tema invece che a ogni ridisegno
+- Tolte le importazioni inutilizzate rimaste dopo il passaggio allo stile Arancio UI e corretti gli avvisi del
+  compilatore
+
 ## 1.31.1 — 2026-12-09
 - Tema scuro: alcune scritte restavano nere sul fondo scuro (titoli del lettore audio, schermata di blocco, finestra
   delle eliminazioni e altre parti disegnate fuori dalle schermate normali). Ora ogni scritta e icona senza un colore

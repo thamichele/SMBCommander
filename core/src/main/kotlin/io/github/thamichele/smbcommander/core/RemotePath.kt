@@ -4,7 +4,7 @@
  * Every path of the app goes through here: forward slashes, no leading or trailing slash, never "..". Also the names
  * the app makes (numbered copies, temporary upload names) and the check of a name typed by the user. No I/O.
  *
- * Version: 1.28.6
+ * Version: 1.31.2
  */
 package io.github.thamichele.smbcommander.core
 
@@ -97,6 +97,19 @@ object RemotePath {
         val dot = name.lastIndexOf('.')
         return if (dot <= 0) "${name}_$n" else "${name.substring(0, dot)}_$n${name.substring(dot)}"
     }
+
+    /**
+     * isInside() - tells whether a path is a folder or lies anywhere below it
+     * @param path the path, normalized
+     * @param dir the folder, normalized
+     *
+     * Same answer as `path == dir || path.startsWith("$dir/")`, without building a string at every call: it runs for
+     * every photo of the gallery.
+     *
+     * Return: true for [dir] itself and for everything in it, at any depth.
+     */
+    fun isInside(path: String, dir: String): Boolean =
+        path.startsWith(dir) && (path.length == dir.length || path[dir.length] == '/')
 
     /**
      * uploadTempName() - the hidden temporary name used while uploading, next to the target file

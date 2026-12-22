@@ -7,7 +7,7 @@
  * songs of the queue. Draws only; the player is MusicController's, which
  * keeps playing with the screen off while a song plays.
  *
- * Version: 1.31.1
+ * Version: 1.31.2
  */
 package io.github.thamichele.smbcommander.ui
 
@@ -137,7 +137,7 @@ private fun Cover(music: MusicState) {
         ) {
             val cover = music.cover
             if (cover != null) {
-                Image(cover.asImageBitmap(), contentDescription = "Copertina", contentScale = ContentScale.Crop, modifier = Modifier.size(side))
+                Image(remember(cover) { cover.asImageBitmap() }, contentDescription = "Copertina", contentScale = ContentScale.Crop, modifier = Modifier.size(side))
             } else {
                 Icon(AppIcons.Music, contentDescription = null, tint = Arancio.colors.media, modifier = Modifier.size(side * NOTE_SHARE))
             }
