@@ -3,6 +3,17 @@
 Storia delle versioni di SMBCommander, la più recente in alto. Le versioni fino alla 1.19.0 sono descritte nelle
 [release su GitHub](https://github.com/thamichele/SMBCommander/releases).
 
+## 1.31.3 — 2026-12-31
+- Corretto: l'ordinamento per nome confronta i numeri per valore. Il 10 viene dopo il 9 e non dopo l'1, e gli zeri
+  davanti non contano: 1, 01 e 001 valgono uguale e stanno vicini. Vale per l'elenco dei file, gli archivi, le
+  condivisioni del NAS, le cartelle di «Salva sul NAS» e gli album
+- Avanzamento di download, apertura, condivisione, estrazione da ZIP e salvataggio sul NAS aggiornato al massimo
+  quattro volte al secondo invece che a ogni blocco ricevuto
+- Musica: con lo schermo spento o l'app in background la posizione del brano non viene più aggiornata due volte al
+  secondo; i titoli della coda vengono riletti solo quando la coda cambia
+- Pulizia delle cache di miniature e anteprime video: data e dimensione di ogni file lette una volta sola
+- Galleria: confronti di cartelle e album senza creare stringhe nuove per ogni foto
+
 ## 1.31.1 — 2026-12-09
 - Tema scuro: alcune scritte restavano nere sul fondo scuro (titoli del lettore audio, schermata di blocco, finestra
   delle eliminazioni e altre parti disegnate fuori dalle schermate normali). Ora ogni scritta e icona senza un colore

@@ -5,7 +5,7 @@
  * Every message is signed and, with SMB 3, encrypted; the NAS must show the identity it was paired with before the
  * login is sent (see ServerIdentity). Routing between several NAS is MultiNasFileSystem's job, not this file's.
  *
- * Version: 1.28.6
+ * Version: 1.31.3
  */
 package io.github.thamichele.smbcommander.core
 
@@ -82,7 +82,7 @@ class SmbNasFileSystem(
             // low bits 0 = disk share; the "special" bit marks administrative shares such as ADMIN$ and C$
             .filter { (it.type and STYPE_MASK) == STYPE_DISKTREE && (it.type and STYPE_SPECIAL) == 0 }
             .map { it.netName }
-            .sortedBy { it.lowercase() }
+            .sortedWith(NaturalOrder)
     }
 
     override fun list(share: String, path: String): List<RemoteEntry> = withRetry {

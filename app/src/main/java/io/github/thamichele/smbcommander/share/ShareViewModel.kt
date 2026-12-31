@@ -3,7 +3,7 @@
  *
  * Browses the user's folders and uploads the shared files with the usual checks.
  *
- * Version: 1.28.6
+ * Version: 1.31.3
  */
 package io.github.thamichele.smbcommander.share
 
@@ -14,6 +14,7 @@ import androidx.lifecycle.viewModelScope
 import io.github.thamichele.smbcommander.NasChange
 import io.github.thamichele.smbcommander.SmbCommanderApp
 import io.github.thamichele.smbcommander.core.EditSync
+import io.github.thamichele.smbcommander.core.NaturalOrder
 import io.github.thamichele.smbcommander.core.RemoteEntry
 import io.github.thamichele.smbcommander.core.RemotePath
 import io.github.thamichele.smbcommander.data.SavedFolder
@@ -78,7 +79,7 @@ class ShareViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val list = app.repository.io { it.list(folder.share, folder.path) }
                     .filter { it.isDirectory && !it.name.startsWith(".") && !it.name.startsWith("@") }
-                    .sortedBy { it.name.lowercase() }
+                    .sortedWith(compareBy(NaturalOrder) { it.name })
                 _state.update { if (it.folder == folder) it.copy(subfolders = list, loading = false) else it }
             } catch (e: Exception) {
                 _state.update { if (it.folder == folder) it.copy(loading = false, error = e.message ?: e.javaClass.simpleName) else it }
