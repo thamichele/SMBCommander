@@ -253,7 +253,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
 
     private suspend fun sortPhotos(photos: List<RemoteEntry>) {
         learnKinds(photos)
-        val todo = photos.filter { it !in kinds }
+        val todo = photos.filterNot { kinds.containsKey(it) }
         _state.update { it.copy(sorting = todo.size) }
         if (todo.isEmpty()) return publish()
         var left = todo.size
@@ -277,7 +277,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     /* Private: asks the sorter what it knows of the photos not asked about yet. Slow: never on the main thread. */
     private fun learnKinds(photos: List<RemoteEntry>) {
         for (photo in photos) {
-            if (photo in kinds || !asked.add(photo)) continue
+            if (kinds.containsKey(photo) || !asked.add(photo)) continue
             app.photoSorter.known(photo)?.let { kinds[photo] = it }
         }
     }
