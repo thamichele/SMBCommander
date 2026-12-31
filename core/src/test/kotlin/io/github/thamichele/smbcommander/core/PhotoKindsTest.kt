@@ -58,4 +58,17 @@ class PhotoKindsTest {
         }
         assertEquals(PhotoKind.People, kind)
     }
+
+    @Test
+    fun topColorsCountsTheSixMostUsedColours() {
+        // eight colours: 15 pixels each for the first six, 5 each for the last two
+        val shades = listOf(0, 32, 64, 96, 128, 160, 192, 255)
+        val pixels = IntArray(100) { i -> shades[if (i < 90) i / 15 else 6 + i % 2].let { rgb(it, it, it) } }
+        assertEquals(0.9f, PhotoKinds.features(10, 10, pixels).topColors, 0.0001f)
+    }
+
+    @Test
+    fun topColorsOfASingleColourIsEverything() {
+        assertEquals(1f, PhotoKinds.features(10, 10, IntArray(100) { rgb(255, 255, 255) }).topColors, 0f)
+    }
 }

@@ -5,7 +5,7 @@
  * on any phone. Counting faces is the caller's job (Android's own face detector), and so is decoding the thumbnail.
  * Raise VERSION whenever a threshold changes, so the photos already sorted are looked at again.
  *
- * Version: 1.28.6
+ * Version: 1.31.4
  */
 package io.github.thamichele.smbcommander.core
 
@@ -67,7 +67,7 @@ object PhotoKinds {
         val lum = IntArray(n)
         var satSum = 0f
         var pure = 0
-        val colors = HashMap<Int, Int>()
+        val colors = IntArray(COLOR_BINS)
         for (i in 0 until n) {
             val p = argb[i]
             val r = (p shr 16) and 0xFF
@@ -80,7 +80,7 @@ object PhotoKinds {
             if (lo >= PURE_WHITE || hi <= PURE_BLACK) pure++
             // 4 bits per channel: JPEG noise on a flat area stays in one bin
             val q = ((r shr 4) shl 8) or ((g shr 4) shl 4) or (b shr 4)
-            colors[q] = (colors[q] ?: 0) + 1
+            colors[q]++
         }
 
         var flat = 0
@@ -110,7 +110,7 @@ object PhotoKinds {
         return Features(
             ratio = height.toFloat() / width,
             flat = flat.toFloat() / n,
-            topColors = colors.values.sortedDescending().take(TOP_COLORS).sum().toFloat() / n,
+            topColors = topSum(colors, TOP_COLORS).toFloat() / n,
             pure = pure.toFloat() / n,
             saturation = satSum / n,
             background = near.toFloat() / n,
@@ -118,6 +118,14 @@ object PhotoKinds {
             blankRows = blank.toFloat() / height,
             busyRows = busy.toFloat() / height,
         )
+    }
+
+    /* Private: the sum of the [count] biggest numbers; it sorts [counts] in place, no copy. */
+    private fun topSum(counts: IntArray, count: Int): Int {
+        counts.sort()
+        var sum = 0
+        for (i in counts.size - count until counts.size) sum += counts[i]
+        return sum
     }
 
     /**
@@ -198,6 +206,9 @@ object PhotoKinds {
     private const val LUM_BIN_SHIFT = 3
     private const val NEAR_BINS = 3
     private const val TOP_COLORS = 6
+
+    /* Colours at 4 bits per channel: 16 x 16 x 16. */
+    private const val COLOR_BINS = 1 shl 12
 
     private const val FLAT = 2
     private const val EDGE = 40
