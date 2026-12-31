@@ -4,7 +4,7 @@
  * Picks the photos to look at, keeps the choices on the NAS, moves the discarded ones to the bin and empties it. The
  * rules are CleanupRules' and PhotoKinds'.
  *
- * Version: 1.28.6
+ * Version: 1.31.3
  */
 package io.github.thamichele.smbcommander.gallery
 
@@ -20,6 +20,7 @@ import io.github.thamichele.smbcommander.core.DeletedPhotos
 import io.github.thamichele.smbcommander.core.GalleryDates
 import io.github.thamichele.smbcommander.core.Integrity
 import io.github.thamichele.smbcommander.core.KeptPhotos
+import io.github.thamichele.smbcommander.core.ListChanges
 import io.github.thamichele.smbcommander.core.PhotoKind
 import io.github.thamichele.smbcommander.core.RemoteEntry
 import io.github.thamichele.smbcommander.core.unlessGone
@@ -36,7 +37,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -141,9 +144,16 @@ class CleanupViewModel(application: Application) : AndroidViewModel(application)
     // replaced by the loading coroutine, read by the swipes on the main thread
     @Volatile
     private var kept = KeptPhotos()
-    private val keptRemoved = HashSet<String>()
-    private val deletedToAdd = LinkedHashSet<String>()
-    private val deletedToRemove = HashSet<String>()
+
+    /** The choices about one backup folder still to be written in its two lists. */
+    private class Choices(val folder: SavedFolder) {
+        val kept = ListChanges()
+        val deleted = ListChanges()
+    }
+
+    /** Follows the folder of [state]; null until the first [start]. */
+    @Volatile
+    private var choices: Choices? = null
 
     private sealed interface Action {
         val card: CleanupCard
@@ -165,13 +175,16 @@ class CleanupViewModel(application: Application) : AndroidViewModel(application)
     private companion object {
         /** Photos sorted together: the thumbnails missing are fetched side by side. */
         const val SORT_BATCH = 4
+        /** How often the counts of the groups move while the sorting goes on. */
+        const val SORT_PUBLISH_MS = 1_000L
+        /** Wait after the last swipe before writing the lists, so a fast series of swipes costs one write. */
+        const val FLUSH_DELAY_MS = 3_000L
     }
 
     /** NAS work runs one step at a time, in the order of the swipes. */
     private val nas = Mutex()
     private var flushJob: Job? = null
     private var loadJob: Job? = null
-    private var sortJob: Job? = null
 
     /**
      * start() - builds the queues from what the gallery shows
@@ -184,35 +197,26 @@ class CleanupViewModel(application: Application) : AndroidViewModel(application)
     fun start(media: List<RemoteEntry>) {
         val folder = app.backupSettings.load().destination ?: return
         if (_state.value.folder == folder && (_state.value.loading || _state.value.suspects.isNotEmpty() || _state.value.others.isNotEmpty())) return
+        load(folder, media)
+    }
+
+    /* Private: the queues of [folder] from scratch; the choices not written yet are kept. */
+    private fun load(folder: SavedFolder, media: List<RemoteEntry>) {
         loadJob?.cancel()
-        sortJob?.cancel()
+        val mine = choicesFor(folder)
         _state.value = CleanupState(folder = folder, loading = true)
         loadJob = viewModelScope.launch(Dispatchers.IO) {
             try {
-                kept = app.repository.io { KeptPhotos.read(it, folder.share, folder.path) }
-                val todo = media.filterNot { kept.contains(it, folder.path) }
-                val reasons = CleanupRules.classify(todo, folder.path)
-                val newestFirst = compareByDescending<RemoteEntry> { GalleryDates.of(it).sortKey }
-                val suspects = reasons.entries
-                    .sortedWith(compareBy<Map.Entry<RemoteEntry, CleanupReason>> { it.value.kind.ordinal }.thenComparator { a, b -> newestFirst.compare(a.key, b.key) })
-                    .map { CleanupCard(it.key, it.value) }
-                val others = todo.filterNot { it in reasons }.sortedWith(newestFirst).map { CleanupCard(it, null) }
-                val known = others.mapNotNull { card -> app.photoSorter.known(card.entry)?.let { card.entry.path to it } }.toMap()
-                // copies among all the photos, kept ones too: a kept photo can still have a copy. Of those already
-                // kept, only the first stays, as the one the others are compared with
-                val duplicates = CleanupRules.duplicates(media).mapNotNull { group ->
-                    val open = group.filterNot { kept.containsPath(it, folder.path) }
-                    if (open.isEmpty()) return@mapNotNull null
-                    val anchor = group.firstOrNull { kept.containsPath(it, folder.path) }
-                    (listOfNotNull(anchor) + open).takeIf { it.size >= 2 }
-                }
-                _state.update {
-                    it.copy(
-                        loading = false, suspects = suspects, others = others, duplicateGroups = duplicates,
-                        keptCount = kept.lines.size, kinds = known, sorting = others.size - known.size,
-                    )
-                }
-                sortJob = sortOthers(others.map { it.entry }.filter { it.path !in known })
+                // taken before reading: a change written meanwhile is then only applied twice
+                val pending = mine.kept.pending()
+                val onNas = app.repository.io { KeptPhotos.read(it, folder.share, folder.path) }
+                val list = KeptPhotos(pending.applyTo(onNas.lines))
+                val queues = queues(media, list, folder)
+                ensureActive()
+                kept = list
+                // the tab chosen while the lists were read stays
+                _state.update { queues.copy(tab = it.tab, othersKind = it.othersKind) }
+                launch { sortOthers(queues.others.map { it.entry }.filter { it.path !in queues.kinds }) }
                 refreshTrash()
             } catch (e: CancellationException) {
                 throw e
@@ -222,6 +226,38 @@ class CleanupViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    /* Private: the choices of [folder]; those left for another folder are written there first. */
+    private fun choicesFor(folder: SavedFolder): Choices {
+        val before = choices
+        if (before?.folder == folder) return before
+        if (before != null) {
+            flushJob?.cancel()
+            viewModelScope.launch(Dispatchers.IO) { flush(before) }
+            synchronized(history) { history.clear() }
+        }
+        return Choices(folder).also { choices = it }
+    }
+
+    /* Private: what there is to look at in [folder], given the photos already [kept]. */
+    private fun queues(media: List<RemoteEntry>, kept: KeptPhotos, folder: SavedFolder): CleanupState {
+        val todo = media.filterNot { kept.contains(it, folder.path) }
+        val reasons = CleanupRules.classify(todo, folder.path)
+        // each date worked out once, not at every comparison of the sort
+        val cards = todo.map { CleanupCard(it, reasons[it]) to GalleryDates.of(it).sortKey }.sortedByDescending { it.second }.map { it.first }
+        val (others, picked) = cards.partition { it.reason == null }
+        val known = others.mapNotNull { card -> app.photoSorter.known(card.entry)?.let { card.entry.path to it } }.toMap()
+        // copies among all the photos, kept ones too: a kept photo can still have a copy. Of those already
+        // kept, only the first stays, as the one the others are compared with
+        val duplicates = CleanupRules.duplicates(media).mapNotNull { group ->
+            val (anchors, open) = group.partition { kept.containsPath(it, folder.path) }
+            (anchors.take(1) + open).takeIf { open.isNotEmpty() && it.size >= 2 }
+        }
+        return CleanupState(
+            folder = folder, suspects = picked.sortedBy { it.reason?.kind }, others = others, duplicateGroups = duplicates,
+            keptCount = kept.lines.size, kinds = known, sorting = others.size - known.size,
+        )
+    }
+
     /**
      * reload() - starts over with what the gallery shows now, keeping the lists on the NAS
      * @param media every photo and video of the gallery
@@ -229,8 +265,7 @@ class CleanupViewModel(application: Application) : AndroidViewModel(application)
      * Return: nothing.
      */
     fun reload(media: List<RemoteEntry>) {
-        _state.update { it.copy(folder = null) }
-        start(media)
+        load(app.backupSettings.load().destination ?: return, media)
     }
 
     /**
@@ -254,7 +289,7 @@ class CleanupViewModel(application: Application) : AndroidViewModel(application)
      * of
      * the thumbnails: the groups fill up while the user swipes. A photo that cannot be read stays only in "all".
      */
-    private fun sortOthers(photos: List<RemoteEntry>): Job = viewModelScope.launch(Dispatchers.IO) {
+    private suspend fun sortOthers(photos: List<RemoteEntry>) = coroutineScope {
         var left = photos.size
         val found = HashMap<String, PhotoKind>()
         var shown = System.currentTimeMillis()
@@ -267,7 +302,7 @@ class CleanupViewModel(application: Application) : AndroidViewModel(application)
             left -= batch.size
             // the counts move about once a second, not at every photo: thousands of them would mean thousands of
             // recompositions
-            if (left == 0 || System.currentTimeMillis() - shown > 1_000) {
+            if (left == 0 || System.currentTimeMillis() - shown > SORT_PUBLISH_MS) {
                 val add = found.toMap()
                 found.clear()
                 shown = System.currentTimeMillis()
@@ -328,9 +363,9 @@ class CleanupViewModel(application: Application) : AndroidViewModel(application)
      * Return: nothing.
      */
     fun keep(card: CleanupCard) {
-        val folder = _state.value.folder ?: return
-        kept.add(card.entry, folder.path)
-        keptRemoved -= KeptPhotos.lineOf(card.entry, folder.path)
+        val mine = choices ?: return
+        kept.add(card.entry, mine.folder.path)
+        mine.kept.add(KeptPhotos.lineOf(card.entry, mine.folder.path))
         synchronized(history) { history.addLast(Action.Keep(card)) }
         decided(card, kept = 1)
         scheduleFlush()
@@ -343,7 +378,7 @@ class CleanupViewModel(application: Application) : AndroidViewModel(application)
      * Return: nothing; a failure comes back as an error and the card returns.
      */
     fun discard(card: CleanupCard) {
-        val folder = _state.value.folder ?: return
+        val mine = choices ?: return
         val action = Action.Discard(card)
         synchronized(history) { history.addLast(action) }
         decided(card, discarded = 1)
@@ -352,20 +387,16 @@ class CleanupViewModel(application: Application) : AndroidViewModel(application)
                 nas.withLock {
                     try {
                         val fs = app.repository.fs()
-                        val inTrash = fs.unlessGone(card.entry.share, card.entry.path) { CleanupTrash.discard(fs, card.entry, folder.path) }
-                        if (inTrash == null) {
-                            // already gone from the NAS (deleted or moved from another device): nothing to do, and
-                            // nothing goes on the deleted list
-                            app.deletedPhotos.emit(listOf(card.entry))
-                            return@withLock
+                        // null when already gone from the NAS (deleted or moved from another device): nothing to
+                        // do, and nothing goes on the deleted list
+                        val discarded = fs.unlessGone(card.entry.share, card.entry.path) {
+                            CleanupTrash.discardHashed(fs, card.entry, mine.folder.path)
                         }
-                        action.inTrash = inTrash
-                        // hashed where it now is: the backup will recognise the photo and never upload it again
-                        val entry = DeletedPhotos.entry(card.entry.size, Integrity.remoteSha256(fs, card.entry.share, inTrash))
-                        action.deletedEntry = entry
-                        synchronized(this@CleanupViewModel) {
-                            deletedToRemove -= entry
-                            deletedToAdd += entry
+                        if (discarded != null) {
+                            action.inTrash = discarded.inTrash
+                            action.deletedEntry = discarded.deletedLine
+                            mine.deleted.add(discarded.deletedLine)
+                            trashChanged(1, card.entry.size)
                         }
                         app.deletedPhotos.emit(listOf(card.entry))
                     } catch (e: Exception) {
@@ -376,7 +407,6 @@ class CleanupViewModel(application: Application) : AndroidViewModel(application)
             } finally {
                 action.done.complete()
             }
-            refreshTrash()
         }
         scheduleFlush()
     }
@@ -387,7 +417,8 @@ class CleanupViewModel(application: Application) : AndroidViewModel(application)
      * Return: nothing.
      */
     fun undo() {
-        val folder = _state.value.folder ?: return
+        val mine = choices ?: return
+        val folder = mine.folder
         val (action, more) = synchronized(history) { (history.removeLastOrNull() ?: return) to history.isNotEmpty() }
         _state.update {
             it.copy(
@@ -400,7 +431,7 @@ class CleanupViewModel(application: Application) : AndroidViewModel(application)
         when (action) {
             is Action.Keep -> {
                 kept.remove(action.card.entry, folder.path)
-                keptRemoved += KeptPhotos.lineOf(action.card.entry, folder.path)
+                mine.kept.remove(KeptPhotos.lineOf(action.card.entry, folder.path))
                 scheduleFlush()
             }
             is Action.Discard -> viewModelScope.launch(Dispatchers.IO) {
@@ -409,11 +440,8 @@ class CleanupViewModel(application: Application) : AndroidViewModel(application)
                     val inTrash = action.inTrash ?: return@withLock
                     try {
                         CleanupTrash.restore(app.repository.fs(), folder.share, inTrash, action.card.entry.path)
-                        action.deletedEntry?.let { entry ->
-                            synchronized(this@CleanupViewModel) {
-                                if (!deletedToAdd.remove(entry)) deletedToRemove += entry
-                            }
-                        }
+                        action.deletedEntry?.let(mine.deleted::remove)
+                        trashChanged(-1, -action.card.entry.size)
                         app.nasChanged.emit(NasChange(folder.share, folder.path))
                     } catch (e: Exception) {
                         if (e is CancellationException) throw e
@@ -421,7 +449,6 @@ class CleanupViewModel(application: Application) : AndroidViewModel(application)
                     }
                 }
                 scheduleFlush()
-                refreshTrash()
             }
         }
     }
@@ -460,7 +487,8 @@ class CleanupViewModel(application: Application) : AndroidViewModel(application)
      * Return: nothing.
      */
     fun emptyTrash() {
-        val folder = _state.value.folder ?: return
+        val mine = choices ?: return
+        val folder = mine.folder
         deletions.start()
         var d = Deletion(total = 0, preparing = 0, preparingNote = "Leggo il contenuto del cestino")
         deletions.show(d)
@@ -488,7 +516,7 @@ class CleanupViewModel(application: Application) : AndroidViewModel(application)
                     publish(d.copy(current = null, finished = true))
                 }
                 val gone = d.steps.filter { it.outcome != DeletionStep.Outcome.Failed }.map { it.entry.path }
-                forgetDeleted(d.skipped.map { it.path })
+                forgetDeleted(mine, d.skipped.map { it.path })
                 // what left the bin can no longer be put back
                 val goneSet = gone.toSet()
                 val more = synchronized(history) {
@@ -508,12 +536,12 @@ class CleanupViewModel(application: Application) : AndroidViewModel(application)
      * Return: nothing.
      */
     fun restoreTrash() {
-        val folder = _state.value.folder ?: return
+        val mine = choices ?: return
+        val folder = mine.folder
         viewModelScope.launch(Dispatchers.IO) {
             nas.withLock {
                 try {
                     val fs = app.repository.fs()
-                    val entries = ArrayList<String>()
                     val skipped = ArrayList<String>()
                     for (file in CleanupTrash.contents(fs, folder.share, folder.path)) {
                         val restored = fs.unlessGone(folder.share, file.path) {
@@ -521,22 +549,19 @@ class CleanupViewModel(application: Application) : AndroidViewModel(application)
                             CleanupTrash.restore(fs, folder.share, file.path, CleanupTrash.originalOf(file.path, folder.path))
                             entry
                         }
-                        if (restored != null) entries += restored else skipped += file.path
+                        // noted file by file: if a later one fails, those already back are not taken for deleted
+                        if (restored != null) mine.deleted.remove(restored) else skipped += file.path
                     }
-                    forgetDeleted(skipped)
-                    synchronized(this@CleanupViewModel) {
-                        deletedToAdd.removeAll(entries.toSet())
-                        deletedToRemove += entries
-                    }
+                    forgetDeleted(mine, skipped)
                     val more = synchronized(history) { history.removeAll { it is Action.Discard }; history.isNotEmpty() }
                     _state.update { it.copy(canUndo = more, decided = emptySet()) }
-                    app.nasChanged.emit(NasChange(folder.share, folder.path))
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e
                     _state.update { it.copy(error = "Ripristino non completato: ${e.readable()}") }
                 }
+                app.nasChanged.emit(NasChange(folder.share, folder.path))
             }
-            flush()
+            flush(mine)
             refreshTrash()
         }
     }
@@ -546,16 +571,13 @@ class CleanupViewModel(application: Application) : AndroidViewModel(application)
      * the deleted list, so a photo moved elsewhere is not remembered as deleted. Their line is known for the photos
      * discarded since this screen was opened.
      */
-    private fun forgetDeleted(gone: List<String>) {
+    private fun forgetDeleted(choices: Choices, gone: List<String>) {
         if (gone.isEmpty()) return
         val paths = gone.toSet()
         val lines = synchronized(history) {
             history.mapNotNull { action -> (action as? Action.Discard)?.takeIf { it.inTrash in paths }?.deletedEntry }
         }
-        synchronized(this) {
-            deletedToAdd.removeAll(lines.toSet())
-            deletedToRemove += lines
-        }
+        lines.forEach(choices.deleted::remove)
     }
 
     /**
@@ -564,8 +586,9 @@ class CleanupViewModel(application: Application) : AndroidViewModel(application)
      * Return: nothing.
      */
     fun flushNow() {
+        val mine = choices ?: return
         flushJob?.cancel()
-        viewModelScope.launch(Dispatchers.IO) { flush() }
+        viewModelScope.launch(Dispatchers.IO) { flush(mine) }
     }
 
     private fun decided(card: CleanupCard, kept: Int = 0, discarded: Int = 0) = _state.update {
@@ -577,50 +600,52 @@ class CleanupViewModel(application: Application) : AndroidViewModel(application)
         )
     }
 
-    /** A few seconds after the last swipe, so a fast series of swipes costs one write. */
+    /** A few seconds after the last swipe, see [FLUSH_DELAY_MS]. */
     private fun scheduleFlush() {
+        val mine = choices ?: return
         flushJob?.cancel()
         flushJob = viewModelScope.launch(Dispatchers.IO) {
-            delay(3_000)
-            flush()
+            delay(FLUSH_DELAY_MS)
+            flush(mine)
         }
     }
 
-    private suspend fun flush() = withContext(NonCancellable) {
-        val folder = _state.value.folder ?: return@withContext
+    /* Private: writes the choices still pending; what cannot be written stays pending for the next try. */
+    private suspend fun flush(choices: Choices) = withContext(NonCancellable) {
+        val folder = choices.folder
         nas.withLock {
-            val (add, remove, removedKept) = synchronized(this@CleanupViewModel) {
-                Triple(deletedToAdd.toList(), deletedToRemove.toList(), keptRemoved.toList()).also {
-                    deletedToAdd.clear()
-                    deletedToRemove.clear()
-                    keptRemoved.clear()
-                }
-            }
+            val keptNow = choices.kept.pending()
+            val deletedNow = choices.deleted.pending()
             try {
                 val fs = app.repository.fs()
-                KeptPhotos.write(fs, folder.share, folder.path, kept, removedKept)
-                if (add.isNotEmpty()) DeletedPhotos.add(fs, folder.share, folder.path, add)
-                if (remove.isNotEmpty()) DeletedPhotos.remove(fs, folder.share, folder.path, remove)
-            } catch (e: Exception) {
-                // kept for the next try
-                synchronized(this@CleanupViewModel) {
-                    deletedToAdd += add
-                    deletedToRemove += remove
-                    keptRemoved += removedKept
+                if (!keptNow.isEmpty) {
+                    KeptPhotos.write(fs, folder.share, folder.path, KeptPhotos(keptNow.added), keptNow.removed)
+                    choices.kept.saved(keptNow)
                 }
+                DeletedPhotos.add(fs, folder.share, folder.path, deletedNow.added)
+                DeletedPhotos.remove(fs, folder.share, folder.path, deletedNow.removed)
+                choices.deleted.saved(deletedNow)
+            } catch (e: Exception) {
                 _state.update { it.copy(error = "Scelte non ancora salvate sul NAS: ${e.readable()}") }
             }
         }
     }
 
-    private suspend fun refreshTrash() {
-        val folder = _state.value.folder ?: return
-        val contents = runCatching { app.repository.io { CleanupTrash.contents(it, folder.share, folder.path) } }.getOrNull() ?: return
+    /* Private: follows one photo in or out of the bin without reading it all again. Only while holding [nas]. */
+    private fun trashChanged(count: Int, bytes: Long) = _state.update {
+        it.copy(trashCount = (it.trashCount + count).coerceAtLeast(0), trashBytes = (it.trashBytes + bytes).coerceAtLeast(0))
+    }
+
+    /* Private: counts the bin on the NAS, between two steps of the NAS work so no photo is counted twice. */
+    private suspend fun refreshTrash() = nas.withLock {
+        val folder = _state.value.folder ?: return@withLock
+        val contents = runCatching { app.repository.io { CleanupTrash.contents(it, folder.share, folder.path) } }.getOrNull()
+            ?: return@withLock
         _state.update { it.copy(trashCount = contents.size, trashBytes = contents.sumOf { e -> e.size }) }
     }
 
     override fun onCleared() {
         // the app's scope outlives this screen: the last choices still reach the NAS
-        CoroutineScope(Dispatchers.IO).launch { flush() }
+        choices?.let { CoroutineScope(Dispatchers.IO).launch { flush(it) } }
     }
 }

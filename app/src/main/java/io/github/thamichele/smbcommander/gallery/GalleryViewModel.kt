@@ -4,7 +4,7 @@
  * Shows at once what the phone knows, then walks the backup folder for what changed; deletes, moves to albums and
  * shares. Only the backup folder of the main NAS is shown.
  *
- * Version: 1.31.2
+ * Version: 1.31.3
  */
 package io.github.thamichele.smbcommander.gallery
 
@@ -34,7 +34,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -114,8 +116,13 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
 
     /** Reads from the phone what the gallery knew last time; a walk of the NAS never runs before it has ended. */
     private var loadJob: Job? = null
+    @Volatile
     private var index = GalleryIndex()
+    @Volatile
     private var lastWalk = 0L
+
+    /** The save waiting after a deletion; a new deletion starts its wait again. */
+    private var saveJob: Job? = null
 
     /* The backup folder changed while the app was in the background: looked at again when it comes back. */
     private var changedWhileAway = false
@@ -133,17 +140,22 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     /** Categories already known, so the filter does not ask the sorter again at every regrouping. */
     private val kinds = ConcurrentHashMap<RemoteEntry, PhotoKind>()
 
+    /** Photos the sorter was already asked about since the last walk: asking costs a hash for each one. */
+    private val asked = ConcurrentHashMap.newKeySet<RemoteEntry>()
+
     /** Sorting into categories starts the first time a category is chosen, and then follows the gallery. */
     private val sortWanted = MutableStateFlow(needsSorting(app.galleryPrefs.kind))
 
     init {
         viewModelScope.launch {
             app.deletedPhotos.collect { gone ->
-                val keys = gone.map { key(it) }
-                deleted += keys
-                index.remove(::isDeleted)
-                publish()
-                _state.value.folder?.let { folder -> launch(Dispatchers.IO) { store.save(folder, index.stored(folder.share)) } }
+                deleted += gone.map { key(it) }
+                // grouping thousands of photos again is kept off the main thread
+                withContext(Dispatchers.Default) {
+                    index.remove(::isDeleted)
+                    publish()
+                }
+                saveSoon()
             }
         }
         viewModelScope.launch {
@@ -153,7 +165,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
             combine(_state.map { it.months }.distinctUntilChanged(), app.inFront) { months, front -> months to front }
                 .collectLatest { (months, front) ->
                 if (months.isEmpty() || !front) return@collectLatest
-                delay(3_000)
+                delay(WARM_UP_DELAY_MS)
                 runCatching { app.thumbnails.warmUp(months.flatMap { it.photos }) }
                     .onFailure { if (it is CancellationException) throw it }
             }
@@ -175,7 +187,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
             app.nasChanged.collect { change ->
                 val folder = _state.value.folder ?: return@collect
                 if (change == null || change.affects(folder)) {
-                    delay(1_000)
+                    delay(CHANGE_DELAY_MS)
                     // a backup run in the background does not walk the NAS again: the walk waits for the app
                     if (app.inFront.value) refresh() else changedWhileAway = true
                 }
@@ -205,6 +217,8 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
             loadJob?.cancel()
             index = GalleryIndex()
             kinds.clear()
+            asked.clear()
+            dates.clear()
             _state.value = GalleryState(folder = folder, view = current.view, kind = current.kind, loading = folder != null)
             lastWalk = 0
             if (folder == null) return publish()
@@ -212,7 +226,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
             loadJob = viewModelScope.launch {
                 val known = withContext(Dispatchers.IO) { GalleryIndex(store.load(folder)) }
                 index = known
-                withContext(Dispatchers.Default) { publish() }
+                withContext(Dispatchers.Default) { learnAndPublish() }
                 loadJob = null
                 refresh()
             }
@@ -238,7 +252,8 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     private fun needsSorting(kind: PhotoKind?): Boolean = kind != null && kind != PhotoKind.Video
 
     private suspend fun sortPhotos(photos: List<RemoteEntry>) {
-        val todo = photos.filter { kindOf(it) == null }
+        learnKinds(photos)
+        val todo = photos.filter { it !in kinds }
         _state.update { it.copy(sorting = todo.size) }
         if (todo.isEmpty()) return publish()
         var left = todo.size
@@ -250,7 +265,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                 }.awaitAll()
                 left -= batch.size
                 // the gallery follows about once a second, not at every photo
-                if (left == 0 || System.currentTimeMillis() - shown > 1_000) {
+                if (left == 0 || System.currentTimeMillis() - shown > SORT_PUBLISH_MS) {
                     shown = System.currentTimeMillis()
                     _state.update { it.copy(sorting = left) }
                     publish()
@@ -259,8 +274,30 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    private fun kindOf(e: RemoteEntry): PhotoKind? =
-        kinds[e] ?: app.photoSorter.known(e)?.also { kinds[e] = it }
+    /* Private: asks the sorter what it knows of the photos not asked about yet. Slow: never on the main thread. */
+    private fun learnKinds(photos: List<RemoteEntry>) {
+        for (photo in photos) {
+            if (photo in kinds || !asked.add(photo)) continue
+            app.photoSorter.known(photo)?.let { kinds[photo] = it }
+        }
+    }
+
+    /* Private: to use in place of [publish] when the index may hold photos never seen before. */
+    private fun learnAndPublish() {
+        learnKinds(index.all())
+        publish()
+    }
+
+    /* Private: a series of deletions writes the file of the phone once, a moment after the last one. */
+    private fun saveSoon() {
+        val folder = _state.value.folder ?: return
+        val idx = index
+        saveJob?.cancel()
+        saveJob = viewModelScope.launch(Dispatchers.IO) {
+            delay(SAVE_DELAY_MS)
+            store.save(folder) { idx.stored(folder.share) }
+        }
+    }
 
     /**
      * setView() - chooses how the gallery shows the photos, and remembers it
@@ -293,6 +330,8 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         if (loadJob?.isActive == true) return
         job?.cancel()
         deleted.clear()
+        // the quick cleanup may have sorted photos meanwhile
+        asked.clear()
         _state.update { it.copy(loading = true, pulling = pulling, error = null) }
         // a walk only ever writes to the index of its own folder, even if the folder changes meanwhile
         val idx = index
@@ -302,8 +341,10 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
             val ticker = launch {
                 // the grid follows the walk a few times a second, not at every folder
                 while (isActive) {
-                    delay(400)
-                    if (dirty) publish()
+                    delay(WALK_PUBLISH_MS)
+                    if (!dirty) continue
+                    dirty = false
+                    learnAndPublish()
                 }
             }
             try {
@@ -311,11 +352,12 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                 // the backup folder itself must be readable, otherwise nothing is known
                 val root = fs.list(folder.share, folder.path)
                 walk(idx, fs, folder.share, RemotePath.normalize(folder.path), root, 0, seen, failed, Semaphore(PARALLEL_LISTINGS))
-                if (idx.retain(seen, failed)) dirty = true
+                idx.retain(seen, failed)
                 ticker.cancel()
-                publish()
+                forgetGone(idx)
+                learnAndPublish()
                 lastWalk = System.currentTimeMillis()
-                store.save(folder, idx.stored(folder.share))
+                store.save(folder) { idx.stored(folder.share) }
                 _state.update {
                     it.copy(
                         loading = false,
@@ -332,8 +374,16 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    /* The walk changed the index since the gallery was last published. */
     @Volatile
     private var dirty = false
+
+    /* Private: what was worked out for photos no longer there would otherwise pile up. */
+    private fun forgetGone(idx: GalleryIndex) {
+        val known = idx.all().toHashSet()
+        dates.keys.retainAll(known)
+        kinds.keys.retainAll(known)
+    }
 
     private suspend fun walk(
         idx: GalleryIndex,
@@ -346,6 +396,8 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         failed: MutableSet<String>,
         permits: Semaphore,
     ) {
+        // a listing that arrives after this walk was replaced is old: it must not touch the index
+        currentCoroutineContext().ensureActive()
         seen += dir
         val visible = entries.filterNot { hidden(it.name) }
         val media = visible.filter { it.isMedia && !isDeleted(it) }
@@ -372,45 +424,60 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    /* The months worked out from one version of the index: a change of tab, album or category only filters them. */
-    private class Grouped(val index: GalleryIndex, val version: Long, val months: List<MonthGroup>)
+    /* What was worked out from one version of the index: a change of tab, album or category only filters it. */
+    private class Content(
+        val index: GalleryIndex,
+        val version: Long,
+        val folder: SavedFolder?,
+        val months: List<MonthGroup>,
+        val albums: List<Album>,
+    )
 
-    @Volatile
-    private var grouped: Grouped? = null
+    /* Read and replaced only inside [publish]. */
+    private var content: Content? = null
 
-    /* The photos by month, newest first; sorted again only when the index changed since the last time. */
-    private fun months(): List<MonthGroup> {
+    /* Private: the months and the albums, worked out again only when the index changed since the last time. */
+    private fun content(): Content {
         val idx = index
         val version = idx.version
-        grouped?.takeIf { it.index === idx && it.version == version }?.let { return it.months }
-        val months = idx.all()
-            .groupBy { taken(it).let { t -> t.year to t.month } }
-            .map { (ym, list) ->
-                MonthGroup(ym.first, ym.second, list.sortedWith(compareByDescending<RemoteEntry> { taken(it).sortKey }.thenByDescending { it.name }))
-            }
-            .sortedWith(compareByDescending<MonthGroup> { it.year }.thenByDescending { it.month })
-        grouped = Grouped(idx, version, months)
-        return months
+        val folder = _state.value.folder
+        content?.takeIf { it.index === idx && it.version == version && it.folder == folder }?.let { return it }
+        val albums = if (folder == null) emptyList() else {
+            Albums.list(RemotePath.normalize(folder.path), idx.folders(), idx.emptyFolders()) { taken(it).sortKey }
+        }
+        return Content(idx, version, folder, byMonth(idx.all()), albums).also { content = it }
     }
 
+    private class Dated(val entry: RemoteEntry, val taken: GalleryDates.Taken)
+
+    /* Private: the photos by month, newest first. Each date is looked up once, not at every comparison. */
+    private fun byMonth(media: List<RemoteEntry>): List<MonthGroup> {
+        val newestFirst = compareByDescending<Dated> { it.taken.sortKey }.thenByDescending { it.entry.name }
+        return media.map { Dated(it, taken(it)) }
+            .groupBy { it.taken.year to it.taken.month }
+            .map { (ym, list) -> MonthGroup(ym.first, ym.second, list.sortedWith(newestFirst).map { it.entry }) }
+            .sortedWith(compareByDescending<MonthGroup> { it.year }.thenByDescending { it.month })
+    }
+
+    /* Private: one at a time, or a slower call could put an older content back over a newer one. */
+    @Synchronized
     private fun publish() {
-        dirty = false
-        val months = months()
-        val counts = HashMap<PhotoKind, Int>()
-        for (m in months) for (p in m.photos) kindOf(p)?.let { counts[it] = (counts[it] ?: 0) + 1 }
-        val folders = index.folders()
-        val emptyFolders = index.emptyFolders()
+        val now = content()
+        val counts = now.months.asSequence().flatMap { it.photos }.mapNotNull { kinds[it] }.groupingBy { it }.eachCount()
         _state.update { st ->
-            val root = RemotePath.normalize(st.folder?.path.orEmpty())
-            val albums = if (st.folder == null) emptyList() else Albums.list(root, folders, emptyFolders) { taken(it).sortKey }
-            st.copy(months = months, shown = filtered(months, st.album, st.kind), kindCounts = counts, albums = albums)
+            st.copy(
+                months = now.months,
+                shown = filtered(now.months, st.album, st.kind),
+                kindCounts = counts,
+                albums = now.albums,
+            )
         }
     }
 
     /** The months with only the photos of [album] and of [kind]; null leaves that filter out. */
     private fun filtered(months: List<MonthGroup>, album: String?, kind: PhotoKind?): List<MonthGroup> {
         if (album == null && kind == null) return months
-        val isShown = { e: RemoteEntry -> (album == null || Albums.holds(album, e.path)) && (kind == null || kindOf(e) == kind) }
+        val isShown = { e: RemoteEntry -> (album == null || Albums.holds(album, e.path)) && (kind == null || kinds[e] == kind) }
         return months.mapNotNull { m -> m.photos.filter(isShown).takeIf { it.isNotEmpty() }?.let { m.copy(photos = it) } }
     }
 
@@ -506,7 +573,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                     if (fs.stat(folder.share, path) != null) throw NasException("Esiste già una cartella chiamata «${name.trim()}»")
                     fs.createDirectory(folder.share, path)
                     idx.addEmpty(path)
-                    store.save(folder, idx.stored(folder.share))
+                    store.save(folder) { idx.stored(folder.share) }
                 }
                 publish()
                 onCreated(path)
@@ -546,7 +613,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                 moveAll(fs, moving, folder.share, album, log, idx, progress)
             } finally {
                 // what was moved shows in its album at once, also when the job stops half way
-                publish()
+                learnAndPublish()
             }
         }
     }
@@ -587,17 +654,21 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     private fun key(e: RemoteEntry) = e.share + "/" + e.path
 
     /** The photo itself, or a folder that contained it, was deleted. */
-    private fun isDeleted(e: RemoteEntry): Boolean {
-        if (deleted.isEmpty()) return false
-        val k = key(e)
-        return deleted.any { RemotePath.isInside(k, it) }
-    }
+    private fun isDeleted(e: RemoteEntry): Boolean =
+        deleted.isNotEmpty() && GalleryIndex.isInsideAny(key(e), deleted)
 
     private companion object {
         /** Deep enough for any archive layout, short of a folder that links back into itself. */
         const val MAX_DEPTH = 12
         const val PARALLEL_LISTINGS = 4
         const val AUTO_REFRESH_MS = 60_000L
+        /** How often the photos on screen follow a walk of the NAS, and the sorting into categories. */
+        const val WALK_PUBLISH_MS = 400L
+        const val SORT_PUBLISH_MS = 1_000L
+        /** Pauses that leave the NAS to the screen first, and gather changes that come close together. */
+        const val WARM_UP_DELAY_MS = 3_000L
+        const val CHANGE_DELAY_MS = 1_000L
+        const val SAVE_DELAY_MS = 1_000L
         /** Photos sorted together: the thumbnails missing are fetched side by side. */
         const val SORT_BATCH = 4
         /** Notices waiting for the screen: more than a few at once would be noise anyway. */

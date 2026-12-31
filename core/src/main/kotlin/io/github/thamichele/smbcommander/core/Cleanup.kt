@@ -5,7 +5,7 @@
  * folders and sizes alone, keeps on the NAS the list of those the user chose to keep, and moves the discarded ones
  * into a hidden bin inside the backup folder. Looking at the pixels is PhotoKinds' job; the screens are the app's.
  *
- * Version: 1.28.6
+ * Version: 1.31.3
  */
 package io.github.thamichele.smbcommander.core
 
@@ -58,8 +58,8 @@ object CleanupRules {
     private const val SMALL_ANIMATION = 512L * 1024
     private const val MILLIS_PER_SECOND = 1000L
 
-    /* Digits of a sort key "yyyyMMddHHmmss" from GalleryDates. */
-    private const val SORT_KEY_LENGTH = 14
+    /* The sort keys "yyyyMMddHHmmss" from GalleryDates with a year of four digits. */
+    private val FULL_SORT_KEYS = 1000_00_00_00_00_00L..9999_99_99_99_99_99L
 
     /**
      * classify() - the media of the backup folder that should be checked
@@ -135,16 +135,16 @@ object CleanupRules {
         val folders = relative(RemotePath.parent(e.path), root).split('/').filter { it.isNotEmpty() }
         val video = e.extension in VIDEO
         fun inFolder(r: Regex) = folders.any { r.containsMatchIn(it) }
+        val messagingApp = folders.firstNotNullOfOrNull { f ->
+            MESSAGING_DIR.entries.firstOrNull { f.contains(it.key, ignoreCase = true) }?.value
+        }
         return when {
             SCREENSHOT.containsMatchIn(name) || inFolder(SCREENSHOT) ->
                 CleanupReason(if (video) CleanupReason.Kind.ScreenRecording else CleanupReason.Kind.Screenshot)
             RECORDING.containsMatchIn(name) || inFolder(RECORDING) -> CleanupReason(CleanupReason.Kind.ScreenRecording)
             WHATSAPP_NAME.containsMatchIn(name) -> CleanupReason(CleanupReason.Kind.Messaging, "WhatsApp")
             MESSAGING_NAME.containsMatchIn(name) -> CleanupReason(CleanupReason.Kind.Messaging)
-            folders.any { f -> MESSAGING_DIR.keys.any { f.contains(it, ignoreCase = true) } } -> CleanupReason(
-                CleanupReason.Kind.Messaging,
-                folders.firstNotNullOf { f -> MESSAGING_DIR.entries.firstOrNull { f.contains(it.key, ignoreCase = true) }?.value },
-            )
+            messagingApp != null -> CleanupReason(CleanupReason.Kind.Messaging, messagingApp)
             e.extension == "gif" || (e.extension == "webp" && e.size < SMALL_ANIMATION) -> CleanupReason(CleanupReason.Kind.Animated)
             !video && e.size in 1 until TINY_IMAGE -> CleanupReason(CleanupReason.Kind.Tiny)
             folders.any { DOWNLOAD_DIR.matches(it) } || GENERATED_NAME.containsMatchIn(name) -> CleanupReason(CleanupReason.Kind.Downloaded)
@@ -156,12 +156,17 @@ object CleanupRules {
 
     /** When it was taken, to the second, from the name ("IMG_20261029_101500"), else the file date. */
     private fun seconds(e: RemoteEntry): Long? {
-        val key = GalleryDates.of(e).sortKey.toString()
-        if (key.length != SORT_KEY_LENGTH) return null
+        val key = GalleryDates.of(e).sortKey
+        if (key !in FULL_SORT_KEYS) return null
+        // the two digits that start [position] pairs from the end
+        fun pair(position: Int): Int {
+            var rest = key
+            repeat(position) { rest /= 100 }
+            return (rest % 100).toInt()
+        }
         val cal = Calendar.getInstance().apply {
             clear()
-            set(key.substring(0, 4).toInt(), key.substring(4, 6).toInt() - 1, key.substring(6, 8).toInt(),
-                key.substring(8, 10).toInt(), key.substring(10, 12).toInt(), key.substring(12, 14).toInt())
+            set(pair(6) * 100 + pair(5), pair(4) - 1, pair(3), pair(2), pair(1), pair(0))
         }
         return cal.timeInMillis / MILLIS_PER_SECOND
     }
@@ -281,9 +286,10 @@ class KeptPhotos(lines: Collection<String> = emptyList()) {
          * @param kept the list as this phone knows it
          * @param removed lines this phone took out, which must not come back from the merge
          *
-         * Context: blocking.
+         * Context: blocking; one write at a time, so two screens cannot lose each other's lines.
          * Return: nothing.
          */
+        @Synchronized
         fun write(fs: NasFileSystem, share: String, folder: String, kept: KeptPhotos, removed: Collection<String> = emptyList()) {
             val merged = read(fs, share, folder).lines - removed.toSet() + kept.lines
             fs.writeText(share, RemotePath.child(folder, FILE_NAME), merged.sorted().joinToString("\n", postfix = "\n"))
@@ -322,6 +328,26 @@ object CleanupTrash {
         val free = EditSync.freePath(fs, entry.share, target)
         fs.rename(entry.share, entry.path, free, replace = false)
         return free
+    }
+
+    /** A photo moved into the bin: where it is now, and its line in the list of [DeletedPhotos]. */
+    data class Discarded(val inTrash: String, val deletedLine: String)
+
+    /**
+     * discardHashed() - moves a photo into the bin and says how the backup will recognise it
+     * @param fs the file system
+     * @param entry the photo
+     * @param root the backup folder
+     *
+     * The photo is hashed before it moves: one that cannot be read stays where it is, instead of ending in the bin
+     * without a line in the deleted list, where the backup would upload it again.
+     *
+     * Context: blocking, reads the whole file.
+     * Return: where it went and its line; writing the line in the list is up to the caller.
+     */
+    fun discardHashed(fs: NasFileSystem, entry: RemoteEntry, root: String): Discarded {
+        val line = DeletedPhotos.entry(entry.size, Integrity.remoteSha256(fs, entry.share, entry.path))
+        return Discarded(discard(fs, entry, root), line)
     }
 
     /**
@@ -399,10 +425,13 @@ object CleanupTrash {
     fun delete(fs: NasFileSystem, share: String, path: String): Boolean = fs.unlessGone(share, path) { fs.delete(share, path) } != null
 
     /**
-     * removeFolders() - takes away the bin's folders once no file is left in them
+     * removeFolders() - takes away the bin's folders that hold no file
      * @param fs the file system
      * @param share share of the backup folder
      * @param root the backup folder
+     *
+     * One folder at a time from the deepest, each looked at right before it goes: a photo another phone discards
+     * meanwhile keeps its folder, and so stays in the bin.
      *
      * Best effort: an empty hidden folder that the NAS does not let go yet (a file still closing) does no harm and
      * goes the next time.
@@ -411,6 +440,13 @@ object CleanupTrash {
      */
     fun removeFolders(fs: NasFileSystem, share: String, root: String) {
         val dir = RemotePath.child(RemotePath.normalize(root), DIR)
-        runCatching { if (fs.stat(share, dir) != null && contents(fs, share, root).isEmpty()) fs.delete(share, dir) }
+        runCatching { if (fs.stat(share, dir) != null) removeEmpty(fs, share, dir) }
+    }
+
+    /* Private: removes the empty folders below [dir], then [dir] itself when nothing is left in it. */
+    private fun removeEmpty(fs: NasFileSystem, share: String, dir: String) {
+        val children = fs.unlessGone(share, dir) { fs.list(share, dir) } ?: return
+        for (child in children) if (child.isDirectory) removeEmpty(fs, share, child.path)
+        if (children.all { it.isDirectory }) fs.removeIfEmpty(share, dir)
     }
 }
