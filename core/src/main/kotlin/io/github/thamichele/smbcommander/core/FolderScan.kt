@@ -15,6 +15,9 @@ object FolderScan {
     private const val SEARCH_DEPTH = 30
     private const val SEARCH_LIMIT = 2000
 
+    /* Levels the size of a folder counts: only a link that leads back to its own folder goes this deep. */
+    private const val MEASURE_DEPTH = 100
+
     /** What a folder holds, all levels included. */
     data class Totals(val files: Int = 0, val folders: Int = 0, val bytes: Long = 0) {
         /**
@@ -41,7 +44,7 @@ object FolderScan {
      * @param share the share
      * @param path the folder
      * @param stopped asked before each folder: true stops at once
-     * @param onUnreadable called for each subfolder that cannot be read, and is skipped
+     * @param onUnreadable called for each subfolder that cannot be read or is too deep, and is skipped
      * @param onProgress called after each folder with the totals so far
      *
      * Context: blocking.
@@ -56,21 +59,10 @@ object FolderScan {
         onProgress: (Totals) -> Unit = {},
     ): Totals {
         var totals = Totals()
-        val pending = ArrayDeque<String>().apply { add(RemotePath.normalize(path)) }
-        while (pending.isNotEmpty() && !stopped()) {
-            val dir = pending.removeFirst()
-            val children = try {
-                fs.list(share, dir)
-            } catch (e: Exception) {
-                if (dir == RemotePath.normalize(path)) throw e
-                onUnreadable()
-                continue
-            }
-            for (child in children) {
-                totals += child
-                if (child.isDirectory) pending.addLast(child.path)
-            }
+        walk(fs, share, path, MEASURE_DEPTH, stopped, onUnreadable) { children ->
+            for (child in children) totals += child
             onProgress(totals)
+            children
         }
         return totals
     }
@@ -106,25 +98,48 @@ object FolderScan {
         val needle = query.trim()
         if (needle.isEmpty()) return 0
         var found = 0
+        walk(fs, share, path, maxDepth, { stopped() || found >= limit }, onSkipped = {}, onFolder) { children ->
+            val shown = if (includeHidden) children else children.filterNot { isHidden(it.name) }
+            for (child in shown) {
+                if (found >= limit) break
+                if (!child.name.contains(needle, ignoreCase = true)) continue
+                onFound(child)
+                found++
+            }
+            shown
+        }
+        return found
+    }
+
+    /*
+     * Reads [path] and the folders below it, nearest first, down to [maxDepth] levels. [visit] gets what each folder
+     * holds and returns the elements whose folders are read next. Only an error on [path] itself is thrown.
+     */
+    private fun walk(
+        fs: NasFileSystem,
+        share: String,
+        path: String,
+        maxDepth: Int,
+        stopped: () -> Boolean,
+        onSkipped: () -> Unit,
+        onFolder: (String) -> Unit = {},
+        visit: (List<RemoteEntry>) -> List<RemoteEntry>,
+    ) {
         val pending = ArrayDeque<Pair<String, Int>>().apply { add(RemotePath.normalize(path) to 0) }
-        while (pending.isNotEmpty() && !stopped() && found < limit) {
+        while (pending.isNotEmpty() && !stopped()) {
             val (dir, depth) = pending.removeFirst()
             onFolder(dir)
             val children = try {
                 fs.list(share, dir)
             } catch (e: Exception) {
-                if (depth == 0) throw e
+                if (depth == 0 || e is InterruptedException) throw e
+                onSkipped()
                 continue
             }
-            for (child in children) {
-                if (!includeHidden && isHidden(child.name)) continue
-                if (child.name.contains(needle, ignoreCase = true)) {
-                    onFound(child)
-                    if (++found >= limit) break
-                }
-                if (child.isDirectory && depth < maxDepth) pending.addLast(child.path to depth + 1)
+            for (child in visit(children)) {
+                if (!child.isDirectory) continue
+                if (depth < maxDepth) pending.addLast(child.path to depth + 1) else onSkipped()
             }
         }
-        return found
     }
 }

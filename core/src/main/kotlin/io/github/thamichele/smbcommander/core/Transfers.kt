@@ -33,7 +33,8 @@ enum class Conflict {
 class TransferLog {
     private val targets = ConcurrentHashMap<String, String>()
     private val done: MutableSet<String> = ConcurrentHashMap.newKeySet()
-    private val copied: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    /* What was written, each with the version of the original that was copied, see [Transfers]. */
+    private val copied = ConcurrentHashMap<String, String>()
     private val skippedCount = AtomicInteger()
 
     /** Files left alone because the destination already had them. */
@@ -45,8 +46,9 @@ class TransferLog {
     internal fun target(key: String, choose: () -> String): String = targets.getOrPut(key, choose)
     internal fun knownTarget(key: String): String? = targets[key]
     internal fun isDone(key: String) = key in done
-    internal fun markCopied(key: String) { copied += key; done += key }
-    internal fun wasCopied(key: String) = key in copied
+    internal fun retarget(key: String, path: String) { targets[key] = path }
+    internal fun markCopied(key: String, version: String = "") { copied[key] = version; done += key }
+    internal fun wasCopied(key: String, version: String) = copied[key] == version
     internal fun markSkipped(key: String) { if (done.add(key)) skippedCount.incrementAndGet() }
 
     /**
@@ -105,6 +107,9 @@ object Transfers {
     }
 
     private fun key(e: RemoteEntry) = e.share + "/" + e.path
+
+    /* Tells a file from itself after a change: a move deletes only the very version it copied. */
+    private fun version(e: RemoteEntry) = "${e.size}/${e.modified}"
 
     /**
      * resolve() - where an element goes in a folder that may already hold its name
@@ -181,8 +186,8 @@ object Transfers {
     ): String {
         checkNotInside(source, toShare, toDir)
         val target = log.target(key(source)) { resolve(fs, source, source.isDirectory, toShare, toDir, source.name, conflict) }
-        copyTo(fs, source, toShare, target, listener, conflict, log)
-        return target
+        Run(fs, toShare, listener, conflict, log).copy(source, target)
+        return log.knownTarget(key(source)) ?: target
     }
 
     /**
@@ -196,7 +201,8 @@ object Transfers {
      * @param log what an earlier run of the same transfer already did
      *
      * Inside one share it is a rename, instant even for big folders; between shares it is a copy, and an original is
-     * deleted only once its copy is complete. With [Conflict.Skip] the files left alone stay where they were.
+     * deleted only once its copy is complete. With [Conflict.Skip] the files left alone stay where they were, and so
+     * does whatever was added or changed in the original folder while it was being copied.
      *
      * Context: blocking.
      * Return: the new path of the element.
@@ -215,102 +221,133 @@ object Transfers {
         // run again after the original is already gone: the earlier run finished the job
         log.knownTarget(key(source))?.let { known -> if (fs.stat(source.share, source.path) == null) return known }
         val target = log.target(key(source)) { resolve(fs, source, source.isDirectory, toShare, toDir, source.name, conflict) }
+        val run = Run(fs, toShare, listener, conflict, log)
         if (toShare == source.share) {
-            renameInto(fs, source, target, conflict, log)
+            run.rename(source, target, fs.stat(toShare, target))
         } else {
-            copyTo(fs, source, toShare, target, listener, conflict, log)
-            if (log.skipped == 0) fs.delete(source.share, source.path) else deleteCopied(fs, source, log)
+            // the caller's entry may come from an old listing: what is copied, then deleted, is the file as it is now
+            val current = fs.stat(source.share, source.path) ?: source
+            run.copy(current, target)
+            run.deleteCopied(current)
         }
-        return target
+        return log.knownTarget(key(source)) ?: target
     }
 
-    /* A move inside one share: renames, merging into a folder that is already there. */
-    private fun renameInto(fs: NasFileSystem, source: RemoteEntry, target: String, conflict: Conflict, log: TransferLog) {
-        val existing = fs.stat(source.share, target)
-        when {
-            existing == null -> fs.rename(source.share, source.path, target, replace = false)
-            source.isDirectory -> {
-                for (child in fs.list(source.share, source.path)) {
-                    renameInto(fs, child, childTarget(fs, source.share, target, child), conflict, log)
-                }
-                // emptied: the folder goes, unless something was left in it
-                fs.removeIfEmpty(source.share, source.path)
-            }
-            conflict == Conflict.Skip -> log.markSkipped(key(source))
-            else -> fs.rename(source.share, source.path, target, replace = true)
-        }
-    }
-
-    /* After a move between shares with some files skipped: deletes only the originals that were copied. */
-    private fun deleteCopied(fs: NasFileSystem, source: RemoteEntry, log: TransferLog) {
-        if (!source.isDirectory) {
-            if (log.wasCopied(key(source))) fs.delete(source.share, source.path)
-            return
-        }
-        for (child in fs.list(source.share, source.path)) deleteCopied(fs, child, log)
-        fs.removeIfEmpty(source.share, source.path)
-    }
-
-    /*
-     * Where [child] goes inside the folder [target]: its own name, unless a file sits where a folder should go or the
-     * other way round, which gets a numbered name instead.
-     */
-    private fun childTarget(fs: NasFileSystem, share: String, target: String, child: RemoteEntry): String {
-        val path = RemotePath.child(target, child.name)
-        val clash = fs.stat(share, path)
-        return if (clash != null && clash.isDirectory != child.isDirectory) EditSync.nextFreePath(fs, share, path) else path
-    }
-
-    private fun copyTo(
-        fs: NasFileSystem,
-        source: RemoteEntry,
-        toShare: String,
-        target: String,
-        listener: Listener,
-        conflict: Conflict,
-        log: TransferLog,
+    /* One copy or move under way: what every step of it needs. */
+    private class Run(
+        private val fs: NasFileSystem,
+        private val toShare: String,
+        private val listener: Listener,
+        private val conflict: Conflict,
+        private val log: TransferLog,
     ) {
-        if (source.isDirectory) {
-            if (fs.stat(toShare, target) == null) fs.createDirectory(toShare, target)
-            for (child in fs.list(source.share, source.path)) {
-                copyTo(fs, child, toShare, childTarget(fs, toShare, target, child), listener, conflict, log)
+
+        fun copy(source: RemoteEntry, target: String) {
+            if (source.isDirectory) return copyFolder(source, target)
+            if (!log.isDone(key(source))) copyFile(source, target, fs.stat(toShare, target))
+        }
+
+        private fun copyFolder(source: RemoteEntry, target: String) {
+            // one listing of the destination instead of a look at each name; a folder just made holds nothing
+            val taken = if (fs.stat(toShare, target) == null) {
+                fs.createDirectory(toShare, target)
+                emptyMap()
+            } else {
+                namesIn(target)
             }
-            return
+            for (child in fs.list(source.share, source.path)) {
+                if (log.isDone(key(child))) continue
+                val (path, existing) = childTarget(target, child, taken)
+                if (child.isDirectory) copyFolder(child, path) else copyFile(child, path, existing)
+            }
         }
-        val k = key(source)
-        if (log.isDone(k)) return
-        val to = fileCopyTarget(fs, source, toShare, target, conflict) ?: return log.markSkipped(k)
-        if (to.isEmpty()) return log.markCopied(k)
-        copyVerified(fs, source, toShare, to, listener)
-        log.markCopied(k)
-    }
 
-    /*
-     * Where a file copy goes when [target] may be taken: null to skip it, "" when the identical file is already there
-     * (copied before an interruption), otherwise the path to write.
-     */
-    private fun fileCopyTarget(fs: NasFileSystem, source: RemoteEntry, toShare: String, target: String, conflict: Conflict): String? {
-        val existing = fs.stat(toShare, target) ?: return target
-        return when (conflict) {
-            Conflict.Skip -> null
-            Conflict.Replace -> target
-            // only met inside a folder copied again after an interruption: an identical file is the one copied
-            // before the stop, anything else is kept next to it
-            Conflict.KeepBoth -> if (isSameFile(fs, source, toShare, existing)) "" else EditSync.nextFreePath(fs, toShare, target)
+        /* Copies one file to [target], where [existing] is what already has that name. */
+        private fun copyFile(source: RemoteEntry, target: String, existing: RemoteEntry?) {
+            val k = key(source)
+            val to = when {
+                existing == null || conflict == Conflict.Replace -> target
+                conflict == Conflict.Skip -> return log.markSkipped(k)
+                // only met inside a folder copied again after an interruption: an identical file is the one copied
+                // before the stop, anything else is kept next to it
+                isSameFile(source, existing) -> return log.markCopied(k, version(source))
+                else -> EditSync.nextFreePath(fs, toShare, target)
+            }
+            val written = copyVerified(source, to)
+            if (written != target) log.retarget(k, written)
+            log.markCopied(k, version(source))
         }
-    }
 
-    private fun isSameFile(fs: NasFileSystem, source: RemoteEntry, toShare: String, existing: RemoteEntry): Boolean =
-        existing.size == source.size &&
-            Integrity.remoteSha256(fs, toShare, existing.path) == Integrity.remoteSha256(fs, source.share, source.path)
+        /* A move inside one share: renames, merging into a folder that is already there. */
+        fun rename(source: RemoteEntry, target: String, existing: RemoteEntry?) {
+            when {
+                existing == null -> renameToFree(source, target)
+                source.isDirectory && existing.isDirectory -> {
+                    val taken = namesIn(target)
+                    for (child in fs.list(source.share, source.path)) {
+                        val (path, clash) = childTarget(target, child, taken)
+                        rename(child, path, clash)
+                    }
+                    // emptied: the folder goes, unless something was left in it
+                    fs.removeIfEmpty(source.share, source.path)
+                }
+                conflict == Conflict.Skip -> log.markSkipped(key(source))
+                conflict == Conflict.Replace && !source.isDirectory -> fs.rename(source.share, source.path, target, replace = true)
+                else -> renameToFree(source, EditSync.nextFreePath(fs, toShare, target))
+            }
+        }
 
-    /*
-     * Copies one file through a hidden temporary name, as uploads do, so a copy cut short never looks like a complete
-     * file; the temporary copy takes the name [to] only once its SHA-256 matches the original.
-     */
-    private fun copyVerified(fs: NasFileSystem, source: RemoteEntry, toShare: String, to: String, listener: Listener) {
-        val temp = RemotePath.child(RemotePath.parent(to), RemotePath.uploadTempName(RemotePath.name(to)))
-        try {
+        /* Renames to a name seen free; one taken in the meantime is handled as [conflict] says, never overwritten. */
+        private fun renameToFree(source: RemoteEntry, target: String) {
+            try {
+                fs.rename(source.share, source.path, target, replace = false)
+            } catch (e: Exception) {
+                val taken = EditSync.takenBy(fs, source.share, source.path, target) ?: throw e
+                return rename(source, target, taken)
+            }
+            log.retarget(key(source), target)
+        }
+
+        /*
+         * The end of a move between shares: deletes only the originals that were copied, and only if they did not
+         * change since. What was skipped, added or modified meanwhile stays, with the folders that hold it.
+         */
+        fun deleteCopied(source: RemoteEntry) {
+            if (!source.isDirectory) {
+                val now = fs.stat(source.share, source.path) ?: return
+                if (log.wasCopied(key(source), version(now))) fs.delete(source.share, source.path)
+                return
+            }
+            for (child in fs.list(source.share, source.path)) {
+                if (child.isDirectory) deleteCopied(child)
+                else if (log.wasCopied(key(child), version(child))) fs.delete(child.share, child.path)
+            }
+            fs.removeIfEmpty(source.share, source.path)
+        }
+
+        /* What a folder of the destination holds, by name in lowercase: SMB ignores the case of names. */
+        private fun namesIn(dir: String): Map<String, RemoteEntry> = fs.list(toShare, dir).associateBy { it.name.lowercase() }
+
+        /*
+         * Where [child] goes inside the folder [target], and what already has that name: its own name, unless a file
+         * sits where a folder should go or the other way round, which gets a numbered name instead.
+         */
+        private fun childTarget(target: String, child: RemoteEntry, taken: Map<String, RemoteEntry>): Pair<String, RemoteEntry?> {
+            val path = RemotePath.child(target, child.name)
+            val clash = taken[child.name.lowercase()] ?: return path to null
+            return if (clash.isDirectory == child.isDirectory) path to clash else EditSync.nextFreePath(fs, toShare, path) to null
+        }
+
+        private fun isSameFile(source: RemoteEntry, existing: RemoteEntry): Boolean =
+            existing.size == source.size &&
+                Integrity.remoteSha256(fs, toShare, existing.path) == Integrity.remoteSha256(fs, source.share, source.path)
+
+        /*
+         * Copies one file through a hidden temporary name, as uploads do, so a copy cut short never looks like a
+         * complete file; the temporary copy takes the name [to] only once its SHA-256 matches the original. Returns
+         * the name it took.
+         */
+        private fun copyVerified(source: RemoteEntry, to: String): String = EditSync.withTempFile(fs, toShare, to) { temp ->
             val streamed = fs.copyFile(source.share, source.path, toShare, temp) { done, total ->
                 listener.onProgress(source.name, done, total)
             }
@@ -319,10 +356,7 @@ object Transfers {
             if (Integrity.remoteSha256(fs, toShare, temp) != original) {
                 throw Integrity.mismatch(source.name, "la copia è diversa dall'originale")
             }
-            fs.rename(toShare, temp, to, replace = true)
-        } catch (e: Exception) {
-            runCatching { fs.delete(toShare, temp) }
-            throw e
+            EditSync.takeName(fs, toShare, temp, to, original, replace = conflict == Conflict.Replace && RemotePath.name(to) == source.name)
         }
     }
 

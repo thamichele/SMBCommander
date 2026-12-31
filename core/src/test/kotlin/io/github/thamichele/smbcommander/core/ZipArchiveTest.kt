@@ -113,4 +113,66 @@ class ZipArchiveTest {
             assertThrows(NasException::class.java) { ZipArchive.read(reader) }
         }
     }
+
+    private fun le(value: Long, bytes: Int) = ByteArray(bytes) { (value shr (8 * it)).toByte() }
+
+    /* [original] with its end record replaced by a ZIP64 one that declares these values. */
+    private fun zip64(original: String, count: Long, size: Long, offset: Long): String {
+        val bytes = original.toByteArray(Charsets.ISO_8859_1)
+        val end = original.lastIndexOf("PK\u0005\u0006")
+        val record = le(0x06064b50, 4) + le(44, 8) + ByteArray(20) + le(count, 8) + le(size, 8) + le(offset, 8)
+        val locator = le(0x07064b50, 4) + le(0, 4) + le(end.toLong(), 8) + le(1, 4)
+        return String(bytes.copyOf(end) + record + locator + bytes.copyOfRange(end, bytes.size), Charsets.ISO_8859_1)
+    }
+
+    @Test
+    fun zip64IndexWithImpossibleValuesIsRefused() {
+        val original = zip("a.txt" to "x")
+        val offset = centralRecord(original).toLong()
+        val size = original.lastIndexOf("PK\u0005\u0006") - offset
+        put("good.zip", zip64(original, 1, size, offset))
+        fs.openRandom("home", "good.zip").use { assertEquals("a.txt", ZipArchive.read(it).entries.single().path) }
+        for ((s, o) in listOf(-1L to offset, size to -1L, size to Long.MAX_VALUE, Long.MIN_VALUE to 0L)) {
+            put("bad.zip", zip64(original, 1, s, o))
+            fs.openRandom("home", "bad.zip").use { reader ->
+                assertThrows(NasException::class.java) { ZipArchive.read(reader) }
+            }
+        }
+    }
+
+    @Test
+    fun moreEntriesThanDeclaredAreStillLimited() {
+        // smallest possible records, one byte of name each, and an end record that declares a single one
+        val record = le(0x02014b50, 4) + ByteArray(24) + le(1, 2) + ByteArray(16) + "a".toByteArray()
+        val many = 200_001
+        val dir = ByteArray(record.size * many) { record[it % record.size] }
+        val end = le(0x06054b50, 4) + ByteArray(4) + le(1, 2) + le(1, 2) + le(dir.size.toLong(), 4) + le(0, 4) + le(0, 2)
+        fs.files["home/many.zip"] = dir + end
+        fs.modified["home/many.zip"] = 1
+        fs.openRandom("home", "many.zip").use { reader ->
+            assertThrows(NasException::class.java) { ZipArchive.read(reader) }
+        }
+    }
+
+    @Test
+    fun aReadOfZeroBytesIsNotTheEnd() {
+        put("a.zip", zip("a.txt" to "hello"))
+        fs.openRandom("home", "a.zip").use { reader ->
+            val archive = ZipArchive.read(reader)
+            archive.open(archive.entries.single()).use { input ->
+                assertEquals(0, input.read(ByteArray(4), 0, 0))
+                assertEquals("hello", input.readBytes().decodeToString())
+            }
+        }
+    }
+
+    @Test
+    fun namesWithADotFolderAreListedNormally() {
+        put("dot.zip", zip("./a.txt" to "a", "./Foto//b.jpg" to "b"))
+        fs.openRandom("home", "dot.zip").use { reader ->
+            val archive = ZipArchive.read(reader)
+            assertEquals(listOf("a.txt", "Foto"), archive.list("").map { it.name })
+            assertEquals(listOf("b.jpg"), archive.list("Foto").map { it.name })
+        }
+    }
 }

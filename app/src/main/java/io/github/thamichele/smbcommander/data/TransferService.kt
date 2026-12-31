@@ -46,13 +46,17 @@ class TransferService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
-    private var started = false
+    private var collecting = false
+
+    /* The newest start received: only a stop that names it leaves alone a start still on its way. */
+    private var lastStartId = 0
 
     private val queue get() = (application as SmbCommanderApp).transfers
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        lastStartId = startId
         // promised to Android when the service was started: foreground first, whatever comes next. Android 12 and
         // later refuse it to an app started in the background: the queue then goes on only while the app is open,
         // instead of the whole app closing on the refusal
@@ -65,15 +69,18 @@ class TransferService : Service() {
             ACTION_RESUME -> queue.resume()
             ACTION_CANCEL -> queue.cancelAll()
         }
-        if (!started) {
-            started = true
-            acquireLocks()
+        // also for a service about to stop that is started again: it let the CPU and the Wi-Fi go
+        holdLocks(queue.jobs.value, queue.paused.value)
+        if (!collecting) {
+            collecting = true
             scope.launch {
                 // the progress changes at every block copied, hundreds of times a second: the notification follows
                 // at most once a second (the latest state, never a stale one), or Android counts it as a battery drain
                 combine(queue.jobs, queue.paused) { jobs, paused -> jobs to paused }.conflate().collect { (jobs, paused) ->
+                    holdLocks(jobs, paused)
                     if (jobs.none { it.busy }) {
-                        stop()
+                        leaveForeground()
+                        stopSelf(lastStartId)
                     } else {
                         getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, build(jobs, paused))
                         delay(NOTIFY_EVERY_MS)
@@ -87,7 +94,9 @@ class TransferService : Service() {
     /** Android 15 ends data transfers in the background after hours: the queue is paused, ready to resume. */
     override fun onTimeout(startId: Int, fgsType: Int) {
         queue.pause()
-        stop()
+        releaseLocks()
+        leaveForeground()
+        stopSelf()
     }
 
     override fun onDestroy() {
@@ -96,22 +105,24 @@ class TransferService : Service() {
         super.onDestroy()
     }
 
-    private fun stop() {
-        releaseLocks()
-        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-        stopSelf()
-    }
+    private fun leaveForeground() = ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
 
     private fun goForeground(notification: Notification) {
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0
         ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, type)
     }
 
+    /* Keeps the CPU and the Wi-Fi awake while a job runs or is about to; jobs waiting in a paused queue need neither. */
+    private fun holdLocks(jobs: List<TransferJob>, paused: Boolean) {
+        val needed = jobs.any { it.busy && (!paused || it.state != TransferJob.State.Waiting) }
+        if (!needed) releaseLocks() else if (wakeLock == null) acquireLocks()
+    }
+
     @SuppressLint("WakelockTimeout")
     private fun acquireLocks() {
         wakeLock = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SMBCommander:transfers")
-            .apply { setReferenceCounted(false); acquire(6 * 60 * 60_000L) }
+            .apply { setReferenceCounted(false); acquire(WAKE_LOCK_MAX_MS) }
         @Suppress("DEPRECATION")
         wifiLock = applicationContext.getSystemService(WifiManager::class.java)
             ?.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "SMBCommander:transfers")
@@ -170,6 +181,8 @@ class TransferService : Service() {
         private const val NOTIFICATION_ID = 44
         /** The notification shows the progress again at most this often. */
         private const val NOTIFY_EVERY_MS = 1_000L
+        /** Android frees the CPU after this long whatever happens. */
+        private const val WAKE_LOCK_MAX_MS = 6 * 60 * 60_000L
         private const val ACTION_PAUSE = "pause"
         private const val ACTION_RESUME = "resume"
         private const val ACTION_CANCEL = "cancel"

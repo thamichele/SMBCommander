@@ -39,16 +39,20 @@ class ShareCache(private val context: Context) {
      * @param olderThanMs the age, in milliseconds, of the copies to delete
      *
      * The receiving app reads the file while the user is in it: a short grace period covers apps that read it a
-     * moment after the user came back.
+     * moment after the user came back. The age counts from the last byte written, so a copy still being downloaded
+     * is never old.
      *
      * Return: nothing.
      */
     fun clean(olderThanMs: Long) {
         val now = System.currentTimeMillis()
         root.listFiles()?.forEach { dir ->
-            if (now - dir.lastModified() >= olderThanMs) dir.deleteRecursively()
+            if (now - lastWritten(dir) >= olderThanMs) dir.deleteRecursively()
         }
     }
+
+    private fun lastWritten(dir: File): Long =
+        maxOf(dir.lastModified(), dir.listFiles().orEmpty().maxOfOrNull { it.lastModified() } ?: 0L)
 
     /**
      * cleanAll() - deletes every copy
@@ -83,8 +87,12 @@ class ShareCache(private val context: Context) {
 
 /** The late cleanup of [ShareCache]: by now every app has read its copy. */
 class ShareCleanupWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
+    private companion object {
+        const val LATE_CLEANUP_AGE_MS = 10 * 60_000L
+    }
+
     override fun doWork(): Result {
-        ShareCache(applicationContext).clean(olderThanMs = 10 * 60_000L)
+        ShareCache(applicationContext).clean(olderThanMs = LATE_CLEANUP_AGE_MS)
         return Result.success()
     }
 }

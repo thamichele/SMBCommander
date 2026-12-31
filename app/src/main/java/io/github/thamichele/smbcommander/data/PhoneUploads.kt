@@ -16,6 +16,7 @@ import io.github.thamichele.smbcommander.core.NasFileSystem
 import io.github.thamichele.smbcommander.core.RemotePath
 import io.github.thamichele.smbcommander.core.TransferLog
 import io.github.thamichele.smbcommander.core.Transfers
+import io.github.thamichele.smbcommander.core.UNKNOWN_SIZE
 
 /**
  * Files and folders of the phone going to the NAS, as jobs of the transfer queue. Each file goes through
@@ -113,14 +114,10 @@ object PhoneUploads {
             log.skip(key)
             return
         }
-        // a free name taken now can only be this file, sent before the job stopped
-        if (target != path && fs.stat(share, target) != null) {
-            log.finished(key)
-            return
-        }
+        // a name chosen because it was free never overwrites; the same file sent before the job stopped is recognised
         EditSync.safeUpload(fs, share, target, item.size, {
             resolver.openInputStream(item.uri) ?: error("Impossibile leggere «${item.name}»")
-        }) { done, total -> progress(item.name, done, total) }
+        }, replace = conflict == Conflict.Replace && target == path) { done, total -> progress(item.name, done, total) }
         log.finished(key)
     }
 
@@ -145,7 +142,7 @@ object PhoneUploads {
             }
         }
         if (fs.stat(share, target) == null) fs.createDirectory(share, target)
-        progress(item.name, -1, -1)
+        progress(item.name, UNKNOWN_SIZE, UNKNOWN_SIZE)
         for (child in children(resolver, item)) {
             if (Thread.interrupted()) throw InterruptedException()
             when (child) {
@@ -164,14 +161,16 @@ object PhoneUploads {
             DocumentsContract.Document.COLUMN_SIZE,
         )
         val items = ArrayList<Item>()
-        resolver.query(uri, columns, null, null, null)?.use { c ->
+        // no answer is not an empty folder: passing it over would look like a complete upload
+        val cursor = resolver.query(uri, columns, null, null, null) ?: error("Impossibile leggere «${folder.name}»")
+        cursor.use { c ->
             while (c.moveToNext()) {
                 val id = c.getString(0) ?: continue
                 val name = c.getString(1)?.takeIf { RemotePath.isValidName(it) } ?: continue
                 if (c.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR) {
                     items += FolderItem(folder.tree, id, name)
                 } else {
-                    val size = if (c.isNull(3)) -1L else c.getLong(3)
+                    val size = if (c.isNull(3)) UNKNOWN_SIZE else c.getLong(3)
                     items += FileItem(DocumentsContract.buildDocumentUriUsingTree(folder.tree, id), name, size)
                 }
             }
