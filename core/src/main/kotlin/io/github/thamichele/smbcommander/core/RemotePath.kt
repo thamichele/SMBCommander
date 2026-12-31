@@ -4,7 +4,7 @@
  * Every path of the app goes through here: forward slashes, no leading or trailing slash, never "..". Also the names
  * the app makes (numbered copies, temporary upload names) and the check of a name typed by the user. No I/O.
  *
- * Version: 1.31.2
+ * Version: 1.31.3
  */
 package io.github.thamichele.smbcommander.core
 
@@ -22,8 +22,28 @@ object RemotePath {
      *
      * Return: the path with forward slashes, without empty, "." or ".." parts.
      */
-    fun normalize(path: String): String =
+    fun normalize(path: String): String = if (isNormal(path)) path else
         path.replace('\\', '/').split('/').filter { it.isNotEmpty() && it != "." && it != ".." }.joinToString("/")
+
+    /*
+     * True when normalize() would change nothing. Nearly every path is already in that form and is normalized again
+     * at each use, for every row of a list: one look without building anything replaces splitting and joining.
+     */
+    private fun isNormal(path: String): Boolean {
+        var start = 0
+        for (i in 0..path.length) {
+            val c = if (i < path.length) path[i] else '/'
+            if (c == '\\') return false
+            if (c != '/') continue
+            if (isDropped(path, start, i)) return path.isEmpty()
+            start = i + 1
+        }
+        return true
+    }
+
+    /* True when the part of [path] from [start] to [end] is empty, "." or "..". */
+    private fun isDropped(path: String, start: Int, end: Int): Boolean =
+        end - start <= 2 && (start until end).all { path[it] == '.' }
 
     /**
      * child() - a path inside a folder
@@ -123,11 +143,11 @@ object RemotePath {
      * isValidName() - tells whether the user typed a name the NAS accepts
      * @param name the name
      *
-     * Return: false for blank names, "." and "..", names with characters SMB forbids or ending in a space or a dot.
+     * Return: false for blank names, "." and "..", names with characters SMB forbids (control
+     * characters too) or ending in a space or a dot.
      */
     fun isValidName(name: String): Boolean =
-        name.isNotBlank() && name != "." && name != ".." && name.none { it in INVALID_CHARS } && !name.endsWith(" ") &&
-            !name.endsWith(".")
+        name.isNotBlank() && name.none { it < ' ' || it in INVALID_CHARS } && !name.endsWith(" ") && !name.endsWith(".")
 
     private const val INVALID_CHARS = "\\/:*?\"<>|"
 }

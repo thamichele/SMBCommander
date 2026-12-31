@@ -1,7 +1,8 @@
 /*
  * SmbNasFileSystem.kt - NasFileSystem over SMB 2/3, with the smbj library
  *
- * Keeps one authenticated session per NAS and reconnects on demand when the NAS fell asleep or the Wi-Fi changed.
+ * Keeps one authenticated session per NAS and reconnects on demand when the NAS fell asleep or the Wi-Fi changed: when
+ * to reconnect and what to repeat is decided in SharedConnection.
  * Every message is signed and, with SMB 3, encrypted; the NAS must show the identity it was paired with before the
  * login is sent (see ServerIdentity). Routing between several NAS is MultiNasFileSystem's job, not this file's.
  *
@@ -25,6 +26,7 @@ import com.hierynomus.smbj.session.SMB2GuestSigningRequiredException
 import com.hierynomus.smbj.session.Session
 import com.hierynomus.smbj.share.DiskShare
 import com.hierynomus.smbj.share.File
+import com.hierynomus.smbj.share.Share
 import com.rapid7.client.dcerpc.mssrvs.ServerService
 import com.rapid7.client.dcerpc.transport.SMBTransportFactories
 import java.io.FilterInputStream
@@ -32,6 +34,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.EnumSet
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 /**
@@ -56,10 +59,13 @@ class SmbNasFileSystem(
             .withEncryptData(true)
             .build()
     )
-    private val lock = Any()
-    private var connection: Connection? = null
-    private var session: Session? = null
-    private val shares = HashMap<String, DiskShare>()
+    private val shared = SharedConnection(
+        open = ::openLink,
+        isAlive = { it.connection.isConnected },
+        release = { it.close() },
+        isLost = ::isLost,
+    )
+    private val sharesLock = Any()
 
     /** Identity of the NAS this connects to: the paired one, or the one seen at the first connection. */
     @Volatile
@@ -73,21 +79,25 @@ class SmbNasFileSystem(
      * Return: nothing; wrong credentials or an unknown NAS surface right away as [NasException].
      */
     fun connect() {
-        session()
+        shared.get()
     }
 
-    override fun listShares(): List<String> = withRetry {
-        val transport = SMBTransportFactories.SRVSVC.getTransport(session())
-        ServerService(transport).shares1
-            // low bits 0 = disk share; the "special" bit marks administrative shares such as ADMIN$ and C$
-            .filter { (it.type and STYPE_MASK) == STYPE_DISKTREE && (it.type and STYPE_SPECIAL) == 0 }
-            .map { it.netName }
-            .sortedWith(NaturalOrder)
+    override fun listShares(): List<String> = shared.use { link, _ ->
+        // the RPC library never closes its pipe: closing IPC$ does it. One caller at a time, since they share IPC$
+        synchronized(sharesLock) {
+            link.session.connectShare(IPC_SHARE).use {
+                ServerService(SMBTransportFactories.SRVSVC.getTransport(link.session)).shares1
+                    // low bits 0 = disk share; the "special" bit marks administrative shares such as ADMIN$ and C$
+                    .filter { (it.type and STYPE_MASK) == STYPE_DISKTREE && (it.type and STYPE_SPECIAL) == 0 }
+                    .map { it.netName }
+                    .sortedWith(NaturalOrder)
+            }
+        }
     }
 
-    override fun list(share: String, path: String): List<RemoteEntry> = withRetry {
+    override fun list(share: String, path: String): List<RemoteEntry> = onDisk(share) { disk, _ ->
         val dir = RemotePath.normalize(path)
-        disk(share).list(RemotePath.toSmb(dir))
+        disk.list(RemotePath.toSmb(dir))
             .filter { it.fileName != "." && it.fileName != ".." }
             .map {
                 RemoteEntry(
@@ -103,9 +113,9 @@ class SmbNasFileSystem(
             }
     }
 
-    override fun stat(share: String, path: String): RemoteEntry? = withRetry {
+    override fun stat(share: String, path: String): RemoteEntry? = onDisk(share) { disk, _ ->
         try {
-            val info = disk(share).getFileInformation(RemotePath.toSmb(path))
+            val info = disk.getFileInformation(RemotePath.toSmb(path))
             RemoteEntry(
                 share = share,
                 path = RemotePath.normalize(path),
@@ -118,54 +128,103 @@ class SmbNasFileSystem(
         }
     }
 
-    override fun openRead(share: String, path: String): InputStream = withRetry { streamOf(openForRead(share, path)) }
+    override fun openRead(share: String, path: String): InputStream =
+        onDisk(share) { disk, _ -> streamOf(openForRead(disk, path)) }
 
     override fun download(share: String, path: String, out: OutputStream, progress: Progress) {
         // the size comes from the open file: no separate stat() round trip before the bytes start
-        val file = withRetry { openForRead(share, path) }
-        val total = runCatching { file.fileInformation.standardInformation.endOfFile }.getOrDefault(UNKNOWN_SIZE)
-        streamOf(file).use { input -> copy(input, out, total, progress) }
+        val file = onDisk(share) { disk, _ -> openForRead(disk, path) }
+        streamOf(file).use { input ->
+            val total = try {
+                file.fileInformation.standardInformation.endOfFile
+            } catch (e: SMBApiException) {
+                // only the progress bar needs it
+                UNKNOWN_SIZE
+            }
+            copy(input, out, total, progress)
+        }
     }
 
     override fun upload(share: String, path: String, input: InputStream, length: Long, progress: Progress) {
-        withRetry { openForWrite(share, path, EnumSet.of(AccessMask.GENERIC_WRITE)) }.use { file ->
+        onDisk(share) { disk, _ -> openForWrite(disk, path, EnumSet.of(AccessMask.GENERIC_WRITE)) }.use { file ->
             file.outputStream.use { out -> copy(input, out, length, progress) }
         }
     }
 
-    override fun createDirectory(share: String, path: String) = withRetry {
-        disk(share).mkdir(RemotePath.toSmb(path))
-    }
-
-    override fun delete(share: String, path: String) = withRetry {
-        val disk = disk(share)
+    override fun createDirectory(share: String, path: String) = onDisk(share) { disk, again ->
         val smbPath = RemotePath.toSmb(path)
-        if (disk.getFileInformation(smbPath).standardInformation.isDirectory) {
-            disk.rmdir(smbPath, true)
-        } else {
-            disk.rm(smbPath)
+        try {
+            disk.mkdir(smbPath)
+        } catch (e: SMBApiException) {
+            // on the second run an empty folder with this name is the one the first run made before the drop
+            val madeBefore = again && e.status == NtStatus.STATUS_OBJECT_NAME_COLLISION && isEmptyFolder(disk, smbPath)
+            if (!madeBefore) throw e
         }
     }
 
-    override fun space(share: String): DiskSpace? = withRetry {
-        val info = disk(share).shareInformation
+    override fun delete(share: String, path: String) {
+        val smbPath = RemotePath.toSmb(path)
+        var found = false
+        onDisk(share) { disk, _ ->
+            val info = try {
+                disk.getFileInformation(smbPath).standardInformation
+            } catch (e: SMBApiException) {
+                // seen before the connection dropped and gone now: the first run deleted it
+                if (found && e.status in DELETED) return@onDisk
+                throw e
+            }
+            found = true
+            if (info.isDirectory) disk.rmdir(smbPath, true) else disk.rm(smbPath)
+        }
+    }
+
+    override fun deleteIfEmpty(share: String, path: String): Boolean = onDisk(share) { disk, _ ->
+        try {
+            disk.rmdir(RemotePath.toSmb(path), false)
+            true
+        } catch (e: SMBApiException) {
+            if (e.status != NtStatus.STATUS_DIRECTORY_NOT_EMPTY) throw e
+            false
+        }
+    }
+
+    override fun space(share: String): DiskSpace? = onDisk(share) { disk, _ ->
+        val info = disk.shareInformation
         if (info.totalSpace > 0) DiskSpace(info.totalSpace, info.callerFreeSpace) else null
     }
 
-    override fun rename(share: String, from: String, to: String, replace: Boolean) = withRetry {
-        disk(share).open(
-            RemotePath.toSmb(from),
-            EnumSet.of(AccessMask.DELETE, AccessMask.GENERIC_READ),
-            null,
-            SMB2ShareAccess.ALL,
-            SMB2CreateDisposition.FILE_OPEN,
-            null
-        ).use { it.rename(RemotePath.toSmb(to), replace) }
+    override fun rename(share: String, from: String, to: String, replace: Boolean) {
+        val target = RemotePath.toSmb(to)
+        var found = false
+        onDisk(share) { disk, again ->
+            try {
+                disk.open(
+                    RemotePath.toSmb(from),
+                    EnumSet.of(AccessMask.DELETE, AccessMask.GENERIC_READ),
+                    null,
+                    SMB2ShareAccess.ALL,
+                    SMB2CreateDisposition.FILE_OPEN,
+                    null
+                ).use {
+                    found = true
+                    it.rename(target, replace)
+                }
+            } catch (e: SMBApiException) {
+                // opened before the connection dropped, gone now and present at the target: the first run renamed it
+                val renamedBefore = again && found && e.status in NOT_FOUND && exists(disk, target)
+                if (!renamedBefore) throw e
+            }
+        }
     }
 
-    override fun openRandom(share: String, path: String): RandomReader = withRetry {
-        val file = openForRead(share, path)
-        val length = file.fileInformation.standardInformation.endOfFile
+    override fun openRandom(share: String, path: String): RandomReader = onDisk(share) { disk, _ ->
+        val file = openForRead(disk, path)
+        val length = try {
+            file.fileInformation.standardInformation.endOfFile
+        } catch (e: Exception) {
+            file.closeSilently()
+            throw e
+        }
         object : RandomReader {
             override val size: Long = length
 
@@ -182,19 +241,24 @@ class SmbNasFileSystem(
         val total = stat(fromShare, from)?.size ?: UNKNOWN_SIZE
         progress(0, total)
         // server-side copy (FSCTL_SRV_COPYCHUNK): the NAS copies the bytes itself
-        val copiedOnNas = runCatching {
-            withRetry {
-                openForRead(fromShare, from).use { source ->
-                    openForWrite(toShare, to, EnumSet.of(AccessMask.GENERIC_READ, AccessMask.GENERIC_WRITE))
+        val copiedOnNas = try {
+            shared.use { link, _ ->
+                openForRead(link.disk(fromShare), from).use { source ->
+                    openForWrite(link.disk(toShare), to, EnumSet.of(AccessMask.GENERIC_READ, AccessMask.GENERIC_WRITE))
                         .use { target -> source.remoteCopyTo(target) }
                 }
             }
-        }.isSuccess
+            true
+        } catch (e: InterruptedException) {
+            throw e
+        } catch (e: Exception) {
+            // refused, or not possible between these shares: the copy below works, or says what is wrong
+            false
+        }
         if (copiedOnNas) {
             progress(total, total)
             return null
         }
-        // the NAS refused (or copying between shares is not allowed): stream it through the phone
         return Integrity.HashingInputStream(openRead(fromShare, from)).use { input ->
             upload(toShare, to, input, total, progress)
             input.sha256()
@@ -202,60 +266,65 @@ class SmbNasFileSystem(
     }
 
     override fun close() {
-        synchronized(lock) {
-            disconnect()
-            client.close()
-        }
+        shared.close()
+        client.close()
     }
 
-    private fun session(): Session = synchronized(lock) {
-        val current = session
-        if (current != null && connection?.isConnected == true) return current
-        disconnect()
+    /* Runs [block] on one share; its second argument is the one of SharedConnection.use. */
+    private fun <T> onDisk(share: String, block: (disk: DiskShare, again: Boolean) -> T): T =
+        shared.use { link, again -> block(link.disk(share), again) }
+
+    /* Connects, checks the identity of the NAS and logs in; on any error nothing stays open. */
+    private fun openLink(): Link {
+        var connection: Connection? = null
         try {
-            val conn = client.connect(server.host)
-            connection = conn
-            val presented = conn.connectionContext.serverGuid?.takeIf { it != NO_GUID }?.toString()
-            if (!ServerIdentity.accepts(serverId, presented)) {
-                // checked before authenticating: an impostor never sees the login
-                disconnect()
-                throw NasException(MSG_OTHER_NAS)
+            connection = client.connect(server.host)
+            val presented = connection.connectionContext.serverGuid?.takeIf { it != NO_GUID }?.toString()
+            // checked before authenticating: an impostor never sees the login
+            if (!ServerIdentity.accepts(serverId, presented)) throw NasException(MSG_OTHER_NAS)
+            val login = AuthenticationContext(server.username, server.password.toCharArray(), server.domain)
+            val session = connection.authenticate(login)
+            if (serverId.isEmpty() && presented != null) {
+                serverId = presented
+                onPaired(presented)
             }
-            conn.authenticate(
-                AuthenticationContext(server.username, server.password.toCharArray(), server.domain)
-            ).also {
-                session = it
-                if (serverId.isEmpty() && presented != null) {
-                    serverId = presented
-                    onPaired(presented)
-                }
-            }
-        } catch (e: SMB2GuestSigningRequiredException) {
-            // the NAS let us in as guest (unknown user): a guest session cannot be signed, so it is refused
-            disconnect()
-            throw NasException(MSG_GUEST, e)
-        } catch (e: SMBApiException) {
-            disconnect()
-            throw NasException(
-                if (e.status == NtStatus.STATUS_LOGON_FAILURE) MSG_LOGON_FAILURE else "Accesso negato: ${e.status}",
-                e
-            )
-        } catch (e: IOException) {
-            disconnect()
-            throw NasException("NAS non raggiungibile: ${e.message ?: e.javaClass.simpleName}", e)
+            return Link(connection, session)
+        } catch (e: Exception) {
+            connection?.closeNow()
+            throw connectError(e)
         }
     }
 
-    private fun disk(share: String): DiskShare = synchronized(lock) {
-        shares[share]?.takeIf { it.isConnected }?.let { return it }
-        val disk = session().connectShare(share) as? DiskShare
-            ?: throw NasException("\"$share\" non è una cartella condivisa")
-        shares[share] = disk
-        disk
+    /* An error met while connecting, with a message for the user where there is one. */
+    private fun connectError(e: Exception): Exception = when {
+        // the caller was cancelled: nothing is wrong with the NAS
+        isInterruption(e) -> InterruptedException()
+        // the NAS let us in as guest (unknown user): a guest session cannot be signed, so it is refused
+        e is SMB2GuestSigningRequiredException -> NasException(MSG_GUEST, e)
+        e is SMBApiException && e.status == NtStatus.STATUS_LOGON_FAILURE -> NasException(MSG_LOGON_FAILURE, e)
+        e is SMBApiException -> NasException("Accesso negato: ${e.status}", e)
+        e is IOException -> NasException("NAS non raggiungibile: ${e.message ?: e.javaClass.simpleName}", e)
+        else -> e
     }
 
-    /* Opens an existing file for reading; the caller runs it inside withRetry and closes it. */
-    private fun openForRead(share: String, path: String): File = disk(share).openFile(
+    /* One authenticated connection and the shares opened on it: they live and die together. */
+    private class Link(val connection: Connection, val session: Session) {
+        private val disks = HashMap<String, DiskShare>()
+
+        fun disk(share: String): DiskShare = synchronized(disks) {
+            disks[share]?.takeIf { it.isConnected } ?: openDisk(share).also { disks[share] = it }
+        }
+
+        fun close() = connection.closeNow()
+
+        private fun openDisk(share: String): DiskShare {
+            val opened: Share = session.connectShare(share)
+            return opened as? DiskShare ?: throw NasException("\"$share\" non è una cartella condivisa")
+        }
+    }
+
+    /* Opens an existing file for reading; the caller runs it inside onDisk and closes it. */
+    private fun openForRead(disk: DiskShare, path: String): File = disk.openFile(
         RemotePath.toSmb(path),
         EnumSet.of(AccessMask.GENERIC_READ),
         null,
@@ -264,8 +333,8 @@ class SmbNasFileSystem(
         null
     )
 
-    /* Opens [path] with [access], creating it or emptying it first; the caller runs it inside withRetry. */
-    private fun openForWrite(share: String, path: String, access: Set<AccessMask>): File = disk(share).openFile(
+    /* Opens [path] with [access], creating it or emptying it first; the caller runs it inside onDisk. */
+    private fun openForWrite(disk: DiskShare, path: String, access: Set<AccessMask>): File = disk.openFile(
         RemotePath.toSmb(path),
         access,
         null,
@@ -285,51 +354,57 @@ class SmbNasFileSystem(
         }
     }
 
-    private fun disconnect() {
-        shares.values.forEach { runCatching { it.close() } }
-        shares.clear()
-        runCatching { session?.close() }
-        runCatching { connection?.close(true) }
-        session = null
-        connection = null
+    private fun exists(disk: DiskShare, smbPath: String): Boolean = try {
+        disk.getFileInformation(smbPath)
+        true
+    } catch (e: SMBApiException) {
+        if (e.status in NOT_FOUND) false else throw e
     }
 
-    /** Runs [block] once more on a fresh connection when the old one dropped (NAS asleep, Wi-Fi change). */
-    private fun <T> withRetry(block: () -> T): T = try {
-        block()
-    } catch (e: NasException) {
-        throw e
-    } catch (e: SMBApiException) {
-        throw e
-    } catch (e: Exception) {
-        synchronized(lock) { disconnect() }
-        try {
-            block()
-        } catch (retry: SMBApiException) {
-            throw retry
-        } catch (retry: NasException) {
-            throw retry
-        } catch (retry: Exception) {
-            throw NasException("Connessione al NAS interrotta: ${retry.message ?: retry.javaClass.simpleName}", retry)
-        }
-    }
+    private fun isEmptyFolder(disk: DiskShare, smbPath: String): Boolean =
+        disk.getFileInformation(smbPath).standardInformation.isDirectory &&
+            disk.list(smbPath).all { it.fileName == "." || it.fileName == ".." }
 
     private fun copy(input: InputStream, out: OutputStream, total: Long, progress: Progress) {
         val buffer = ByteArray(BUFFER_SIZE)
         var done = 0L
         progress(0, total)
-        while (true) {
-            if (Thread.currentThread().isInterrupted) throw InterruptedException()
-            val read = input.read(buffer)
-            if (read < 0) break
-            out.write(buffer, 0, read)
-            done += read
-            progress(done, total)
+        try {
+            while (true) {
+                if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                val read = input.read(buffer)
+                if (read < 0) break
+                out.write(buffer, 0, read)
+                done += read
+                progress(done, total)
+            }
+            out.flush()
+        } catch (e: Exception) {
+            // cancelled during a read or a write: not an error of the connection
+            throw if (isInterruption(e)) InterruptedException() else e
         }
-        out.flush()
     }
 
     private companion object {
+        /*
+         * True when the connection is gone. An answer of the NAS or a NasException is not, except for the statuses
+         * that say the NAS closed the session itself: it stays connected, but every later call would fail.
+         */
+        fun isLost(e: Exception): Boolean = when (e) {
+            is NasException, is InterruptedException -> false
+            is SMBApiException -> e.status in SESSION_GONE
+            else -> true
+        }
+
+        /*
+         * Closes without saying goodbye: a connection that dropped would wait for answers that never come, and the
+         * NAS ends the session by itself when the connection closes. An error here changes nothing: it is discarded.
+         */
+        fun Connection.closeNow() {
+            runCatching { close(true) }
+        }
+
+        const val IPC_SHARE = "IPC$"
         const val BUFFER_SIZE = 1 shl 20
         const val TIMEOUT_SECONDS = 20L
         const val SOCKET_TIMEOUT_SECONDS = 60L
@@ -343,11 +418,17 @@ class SmbNasFileSystem(
             "rinominato il NAS, collegalo di nuovo dalle impostazioni."
         const val MSG_GUEST = "Il NAS non riconosce l'utente: controlla utente e password"
         const val MSG_LOGON_FAILURE = "Utente o password non corretti"
-        val NO_GUID = java.util.UUID(0, 0)
+        val NO_GUID = UUID(0, 0)
         val NOT_FOUND = setOf(
             NtStatus.STATUS_OBJECT_NAME_NOT_FOUND,
             NtStatus.STATUS_OBJECT_PATH_NOT_FOUND,
             NtStatus.STATUS_NO_SUCH_FILE,
+        )
+        val DELETED = NOT_FOUND + NtStatus.STATUS_DELETE_PENDING
+        val SESSION_GONE = setOf(
+            NtStatus.STATUS_USER_SESSION_DELETED,
+            NtStatus.STATUS_NETWORK_SESSION_EXPIRED,
+            NtStatus.STATUS_NETWORK_NAME_DELETED,
         )
     }
 }
