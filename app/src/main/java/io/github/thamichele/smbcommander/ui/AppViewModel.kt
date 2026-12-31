@@ -940,7 +940,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val touchedBy = HashMap<Long, Set<NasChange>>()
 
     private fun enqueue(label: String, touched: Set<NasChange>, work: TransferWork) {
-        touchedBy[app.transfers.enqueue(label, work)] = touched
+        touchedBy[app.transfers.enqueue(label, work = work)] = touched
     }
 
     /* Changes not announced yet; null stands for "anywhere on the NAS". */
