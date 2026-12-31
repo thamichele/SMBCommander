@@ -4,7 +4,7 @@
  * Saves the settings, reschedules the backup and checks which phone photos were already backed up before offering
  * to delete them from the phone. The deletion itself is asked to Android, which shows its own confirmation.
  *
- * Version: 1.28.7
+ * Version: 1.31.3
  */
 package io.github.thamichele.smbcommander.backup
 
@@ -22,6 +22,7 @@ import io.github.thamichele.smbcommander.core.DeletedPhotos
 import io.github.thamichele.smbcommander.core.Integrity
 import io.github.thamichele.smbcommander.core.NasFileSystem
 import io.github.thamichele.smbcommander.core.RemotePath
+import io.github.thamichele.smbcommander.core.StoppableNasFileSystem
 import io.github.thamichele.smbcommander.data.SavedFolder
 import io.github.thamichele.smbcommander.widget.BackupWidget
 import kotlinx.coroutines.CancellationException
@@ -33,7 +34,9 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -90,7 +93,10 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
                 running.progress.getInt(PhotoBackupWorker.PROGRESS_TOTAL, 0),
             )
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), BackupProgress(false, 0, 0))
+    }
+        // the first look at the ledger reads its file
+        .flowOn(Dispatchers.IO)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), BackupProgress(false, 0, 0))
 
     /**
      * loadAlbums() - reads the albums of the phone once the gallery permission is there
@@ -202,7 +208,8 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
         freeJob = viewModelScope.launch(Dispatchers.IO) {
             try {
                 val items = MediaScanner(app).items(settings.albums, settings.includeVideos)
-                val fs = app.repository.fs()
+                // closing the dialog stops the check also in the middle of a long video
+                val fs = StoppableNasFileSystem(app.repository.fs()) { !isActive }
                 val deleted = runCatching { DeletedPhotos.read(fs, destination.share, destination.path) }
                     .getOrDefault(emptySet())
                 val deletedSizes = DeletedPhotos.sizes(deleted)
@@ -212,10 +219,13 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
                     _freeSpace.value = FreeSpace.Checking(i, items.size)
                     if (isBackedUp(fs, settings, item, deleted, deletedSizes)) safe += item
                 }
+                ensureActive()
                 _freeSpace.value = FreeSpace.Ready(safe)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                // a check already closed must not show its error over the page
+                ensureActive()
                 _freeSpace.value = FreeSpace.Failed("NAS non raggiungibile: ${e.message ?: e.javaClass.simpleName}")
             }
         }

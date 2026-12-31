@@ -15,6 +15,16 @@ class RemotePathTest {
     }
 
     @Test
+    fun normalizeGivesTheSameAnswerForEveryShape() {
+        val parts = listOf("", ".", "..", "...", "a", ".a", "a.", "b c")
+        val paths = parts + parts.flatMap { a -> parts.flatMap { b -> listOf("$a/$b", "$a\\$b", "/$a/$b/", "$a//$b") } }
+        for (path in paths) {
+            val expected = path.split('/', '\\').filter { it !in listOf("", ".", "..") }.joinToString("/")
+            assertEquals("\"$path\"", expected, RemotePath.normalize(path))
+        }
+    }
+
+    @Test
     fun neverClimbsOut() {
         assertEquals("Foto/2026/x.jpg", RemotePath.child("Foto/2026", "../x.jpg"))
         assertEquals("Foto/x", RemotePath.normalize("Foto/../../x"))
@@ -53,5 +63,17 @@ class RemotePathTest {
         assertFalse(RemotePath.isValidName(".."))
         assertFalse(RemotePath.isValidName("  "))
         assertFalse(RemotePath.isValidName("fine."))
+        assertFalse(RemotePath.isValidName("."))
+        assertFalse(RemotePath.isValidName("a\nb"))
+    }
+
+    @Test
+    fun isInsideMatchesThePrefix() {
+        val paths = listOf("", "a", "ab", "a/b", "a/b/c", "ab/c", "b/a", "Foto/2026", "Foto/2026/x.jpg", "Foto/20261/x")
+        for (path in paths) for (dir in paths) {
+            assertEquals("$path in $dir", path == dir || path.startsWith("$dir/"), RemotePath.isInside(path, dir))
+        }
+        assertTrue(RemotePath.isInside("Foto/2026/x.jpg", "Foto"))
+        assertFalse(RemotePath.isInside("Foto2/x.jpg", "Foto"))
     }
 }

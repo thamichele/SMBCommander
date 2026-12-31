@@ -4,7 +4,7 @@
  * Starts and controls MusicService and turns its state into what the mini player and the music player show. When
  * the service closes (long pause, end of the queue, stop) the controller lets go of it and the players disappear.
  *
- * Version: 1.31.0
+ * Version: 1.31.3
  */
 package io.github.thamichele.smbcommander.data
 
@@ -28,8 +28,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** What the mini player and the music player show. */
 data class MusicState(
@@ -57,21 +59,25 @@ class MusicController(private val context: Context) {
     private var connecting = false
     private val waiting = ArrayList<(MediaController) -> Unit>()
     private var ticker: Job? = null
+    private val cover = SongCover(scope, onReady = { publish() })
 
     private val _state = MutableStateFlow(MusicState())
     val state: StateFlow<MusicState> = _state.asStateFlow()
 
     /**
      * play() - plays songs of a folder from one of them on
-     * @param songs the songs, in order
+     * @param songs the songs, in order; with none nothing happens
      * @param start the index of the first one to play
      *
      * Return: nothing; the other songs follow.
      */
-    fun play(songs: List<RemoteEntry>, start: Int) = withController { c ->
-        c.setMediaItems(songs.map(::itemOf), start.coerceIn(0, songs.lastIndex), 0)
-        c.prepare()
-        c.play()
+    fun play(songs: List<RemoteEntry>, start: Int) {
+        if (songs.isEmpty()) return
+        withController { c ->
+            c.setMediaItems(songs.map(::itemOf), start.coerceIn(0, songs.lastIndex), 0)
+            c.prepare()
+            c.play()
+        }
     }
 
     /**
@@ -127,6 +133,8 @@ class MusicController(private val context: Context) {
      * Return: nothing.
      */
     fun stop() {
+        // a song asked while the service was still starting must not play after this
+        waiting.clear()
         // nothing to stop without a controller: connecting now would only start the service for nothing
         val c = controller ?: return
         c.stop()
@@ -169,10 +177,11 @@ class MusicController(private val context: Context) {
             }
             controller = c
             c.addListener(object : Player.Listener {
-                override fun onEvents(player: Player, events: Player.Events) = publish()
+                override fun onEvents(player: Player, events: Player.Events) =
+                    publish(isQueueChanged = events.contains(Player.EVENT_TIMELINE_CHANGED))
             })
             waiting.toList().also { waiting.clear() }.forEach { it(c) }
-            publish()
+            publish(isQueueChanged = true)
         }, ContextCompat.getMainExecutor(context))
     }
 
@@ -181,26 +190,24 @@ class MusicController(private val context: Context) {
         if (controller !== c) return
         controller = null
         ticker?.cancel()
+        cover.clear()
         c.release()
         _state.value = MusicState()
     }
 
-    private fun publish() {
+    /*
+     * Private: turns the player into the state of the screens. The titles of the queue are read again only when
+     * [isQueueChanged]: a long queue is slow to read.
+     */
+    private fun publish(isQueueChanged: Boolean = false) {
         val c = controller ?: return
         val meta = c.mediaMetadata
-        val previous = _state.value
-        // decoded once per song, not at every change of the player
-        val sameSong = previous.title == meta.title?.toString() && previous.cover != null
-        val cover = if (sameSong) previous.cover else meta.artworkData?.let { bytes ->
-            runCatching {
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = 2 })
-            }.getOrNull()
-        }
+        val songId = c.currentMediaItem?.mediaId
         _state.value = MusicState(
             title = meta.title?.toString().orEmpty(),
             // the folder set by itemOf(), not the artist the file itself may name
             folder = c.currentMediaItem?.mediaMetadata?.artist?.toString().orEmpty(),
-            queue = List(c.mediaItemCount) { c.getMediaItemAt(it).mediaMetadata.title?.toString().orEmpty() },
+            queue = queueOf(c, _state.value.queue, isQueueChanged),
             subtitle = listOfNotNull(meta.artist?.toString(), meta.albumTitle?.toString()).distinct().joinToString(" · "),
             playing = c.isPlaying,
             buffering = c.playbackState == Player.STATE_BUFFERING,
@@ -208,21 +215,85 @@ class MusicController(private val context: Context) {
             duration = c.duration.takeIf { it > 0 } ?: 0,
             index = c.currentMediaItemIndex,
             count = c.mediaItemCount,
-            cover = cover,
+            cover = cover.of(songId, meta.artworkData),
             error = c.playerError?.let { "Non riesco a riprodurre il brano: ${it.errorCodeName}" },
         )
         if (c.isPlaying && ticker?.isActive != true) {
             ticker = scope.launch {
                 while (isActive && controller?.isPlaying == true) {
-                    delay(TICK_MS)
+                    // nobody is looking (screen off, app in the background): no wake-ups until someone looks again
+                    if (_state.subscriptionCount.value == 0) _state.subscriptionCount.first { it > 0 } else delay(TICK_MS)
                     _state.value = _state.value.copy(position = controller?.currentPosition?.coerceAtLeast(0) ?: 0)
                 }
             }
         }
     }
 
+    /* Private: the titles of the queue, the ones already known while the queue stays the same. */
+    private fun queueOf(c: MediaController, known: List<String>, isChanged: Boolean): List<String> {
+        if (!isChanged && known.size == c.mediaItemCount) return known
+        return List(c.mediaItemCount) { c.getMediaItemAt(it).mediaMetadata.title?.toString().orEmpty() }
+    }
+
     private companion object {
         /** How often the position moves while a song plays: twice a second. */
         const val TICK_MS = 500L
+    }
+}
+
+/**
+ * The cover of the song playing, decoded once and away from the main thread; [onReady] hears when a new one can be
+ * shown. Songs of the same album share the picture, songs with the same title do not. For the main thread only.
+ */
+private class SongCover(private val scope: CoroutineScope, private val onReady: () -> Unit) {
+
+    private var songId: String? = null
+    private var artwork: ByteArray? = null
+    private var picture: Bitmap? = null
+    private var decoding: Job? = null
+
+    /**
+     * of() - the cover to show for a song
+     * @param song the id of the song playing
+     * @param bytes the picture its tags hold, null when there is none or the tags are not read yet
+     *
+     * Return: the cover, or null when there is none or it is still being decoded.
+     */
+    fun of(song: String?, bytes: ByteArray?): Bitmap? {
+        // a player preparing the same song again forgets its tags for a moment: the cover stays
+        if (bytes == null) return picture.takeIf { song == songId }
+        // the very same array is the picture of before: after a skip the controller names the new song at once, and
+        // for a moment still gives the tags of the old one, which must not become the cover of the new
+        if (bytes === artwork) return picture
+        val isKnown = bytes.contentEquals(artwork)
+        songId = song
+        artwork = bytes
+        if (!isKnown) decode(bytes)
+        return picture
+    }
+
+    /**
+     * clear() - forgets the cover: the music is over
+     *
+     * Return: nothing.
+     */
+    fun clear() {
+        decoding?.cancel()
+        songId = null
+        artwork = null
+        picture = null
+    }
+
+    private fun decode(bytes: ByteArray) {
+        picture = null
+        decoding?.cancel()
+        decoding = scope.launch {
+            picture = withContext(Dispatchers.Default) {
+                val half = BitmapFactory.Options().apply { inSampleSize = 2 }
+                // a cover that cannot be decoded is like no cover
+                runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, half) }.getOrNull()
+            }
+            onReady()
+        }
     }
 }

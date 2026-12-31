@@ -3,7 +3,7 @@
  *
  * Reads only the parts of the file that hold the metadata, never the whole file. Showing them is InfoDialog's job.
  *
- * Version: 1.28.6
+ * Version: 1.31.3
  */
 package io.github.thamichele.smbcommander.data
 
@@ -11,6 +11,7 @@ import android.graphics.BitmapFactory
 import android.media.ExifInterface
 import android.media.MediaMetadataRetriever
 import io.github.thamichele.smbcommander.core.NasFileSystem
+import io.github.thamichele.smbcommander.core.PlaybackTime
 import io.github.thamichele.smbcommander.core.RemoteEntry
 import java.text.SimpleDateFormat
 import java.util.Locale
@@ -26,6 +27,8 @@ object MediaDetails {
     // EXIF tag names the platform ExifInterface reads but has no constant for
     private const val TAG_LENS_MODEL = "LensModel"
     private const val TAG_ISO = "ISOSpeedRatings"
+
+    private const val MS_PER_SECOND = 1_000L
 
     /**
      * read() - what a photo or video says about itself
@@ -77,27 +80,23 @@ object MediaDetails {
 
     private fun video(fs: NasFileSystem, entry: RemoteEntry): List<Pair<String, String>> {
         val rows = ArrayList<Pair<String, String>>()
+        // what was read before an error is shown all the same
         runCatching {
-            fs.openRandom(entry.share, entry.path).use { reader ->
-                val r = MediaMetadataRetriever()
-                try {
-                    r.setDataSource(ReaderDataSource(reader))
-                    val w = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull()
-                    val h = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()
-                    val rotation = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
-                    if (w != null && h != null) {
-                        val size = if (rotation % 180 != 0) "$h × $w px" else "$w × $h px"
-                        rows += "Risoluzione" to size
-                    }
-                    r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?.let { rows += "Durata" to duration(it) }
-                    r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DATE)?.let(::videoDate)?.let { rows += "Registrato il" to it }
-                    r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)?.toLongOrNull()?.takeIf { it > 0 }?.let {
-                        rows += "Bitrate" to "${(it / 1000.0).roundToInt()} kbit/s"
-                    }
-                    r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_LOCATION)?.let(::iso6709)?.let { rows += "Posizione" to it }
-                } finally {
-                    r.release()
+            fs.readMedia(entry.share, entry.path) { r ->
+                val w = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull()
+                val h = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()
+                val rotation = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+                if (w != null && h != null) {
+                    val size = if (rotation % 180 != 0) "$h × $w px" else "$w × $h px"
+                    rows += "Risoluzione" to size
                 }
+                r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?.let { rows += "Durata" to duration(it) }
+                r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DATE)?.let(::videoDate)?.let { rows += "Registrato il" to it }
+                r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)?.toLongOrNull()?.takeIf { it > 0 }?.let {
+                    rows += "Bitrate" to "${(it / 1000.0).roundToInt()} kbit/s"
+                }
+                r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_LOCATION)?.let(::iso6709)?.let { rows += "Posizione" to it }
+                rows
             }
         }
         return rows
@@ -136,11 +135,6 @@ object MediaDetails {
 
     private fun trim(v: Double): String = if (v == v.roundToInt().toDouble()) v.roundToInt().toString() else "%.1f".format(Locale.ITALY, v)
 
-    private fun duration(ms: Long): String {
-        val total = (ms + 500) / 1000
-        val h = total / 3600
-        val m = total % 3600 / 60
-        val s = total % 60
-        return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
-    }
+    /* Private: rounded to the nearest second, while the player's clock cuts. */
+    private fun duration(ms: Long): String = PlaybackTime.format(ms + MS_PER_SECOND / 2)
 }

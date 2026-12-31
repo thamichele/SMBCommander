@@ -2,10 +2,9 @@
  * CredentialStore.kt - the NAS connection settings kept on the phone, password encrypted
  *
  * The password is encrypted with an AES key that never leaves the Android Keystore. Connecting is NasRepository's
- * job;
- * this file only stores.
+ * job; this file only stores.
  *
- * Version: 1.28.6
+ * Version: 1.31.3
  */
 package io.github.thamichele.smbcommander.data
 
@@ -105,10 +104,12 @@ class CredentialStore(context: Context) {
      * savePairing() - remembers the identity of the main NAS, learnt at its first connection
      * @param serverId the identity, see ServerIdentity
      *
+     * Ignored when the NAS was forgotten in the meantime.
+     *
      * Return: nothing.
      */
     fun savePairing(serverId: String) {
-        prefs.edit().putString(KEY_SERVER_ID, serverId).apply()
+        if (hasServer()) prefs.edit().putString(KEY_SERVER_ID, serverId).apply()
     }
 
     /**
@@ -116,7 +117,7 @@ class CredentialStore(context: Context) {
      *
      * Return: nothing.
      */
-    fun clear() {
+    fun clear() = synchronized(othersLock) {
         prefs.edit().clear().apply()
         others.edit().clear().apply()
     }
@@ -125,19 +126,35 @@ class CredentialStore(context: Context) {
 
     private val others = context.getSharedPreferences("other_servers", Context.MODE_PRIVATE)
 
+    /* Held while the list is read, changed and written back: two changes at once would lose one of them. */
+    private val othersLock = Any()
+
     /**
      * otherNas() - the other NAS, in the order they were added
      *
-     * A NAS whose password cannot be decrypted any more (the Keystore key was reset) is left out: it has to be added
-     * again, as the main one would.
+     * A NAS whose password cannot be decrypted now is left out, but stays saved: the Keystore may answer again later.
      *
+     * Context: blocking: decrypts every password.
      * Return: the list, possibly empty.
      */
-    fun otherNas(): List<OtherNas> {
-        val json = others.getString(KEY_LIST, null) ?: return emptyList()
-        val array = runCatching { JSONArray(json) }.getOrNull() ?: return emptyList()
-        return (0 until array.length()).mapNotNull { i -> readOther(array.getJSONObject(i)) }
-    }
+    fun otherNas(): List<OtherNas> = records().mapNotNull(::readOther)
+
+    /**
+     * otherNas() - one of the other NAS
+     * @param id the NAS
+     *
+     * Context: blocking: decrypts its password only.
+     * Return: the NAS, or null when it is not saved or its password cannot be decrypted.
+     */
+    fun otherNas(id: String): OtherNas? = record(id)?.let(::readOther)
+
+    /**
+     * otherHost() - the address of another NAS, without decrypting its password
+     * @param id the NAS
+     *
+     * Return: the address, or null when it is not saved.
+     */
+    fun otherHost(id: String): String? = record(id)?.getString(KEY_HOST)
 
     /**
      * otherNames() - the names of the other NAS by id
@@ -146,13 +163,7 @@ class CredentialStore(context: Context) {
      *
      * Return: a map from id to name.
      */
-    fun otherNames(): Map<String, String> {
-        val json = others.getString(KEY_LIST, null) ?: return emptyMap()
-        val array = runCatching { JSONArray(json) }.getOrNull() ?: return emptyMap()
-        return (0 until array.length()).associate { i ->
-            array.getJSONObject(i).let { it.getString(KEY_ID) to it.optString(KEY_NAME) }
-        }
-    }
+    fun otherNames(): Map<String, String> = records().associate { it.getString(KEY_ID) to it.optString(KEY_NAME) }
 
     /**
      * saveOther() - adds [nas], or replaces the one with the same id
@@ -161,8 +172,8 @@ class CredentialStore(context: Context) {
      * Return: nothing.
      */
     fun saveOther(nas: OtherNas) {
-        val list = otherNas().filterNot { it.id == nas.id } + nas
-        writeOthers(list)
+        val record = toRecord(nas)
+        changeRecords { list -> list.filterNot { it.getString(KEY_ID) == nas.id } + record }
     }
 
     /**
@@ -172,8 +183,8 @@ class CredentialStore(context: Context) {
      *
      * Return: nothing.
      */
-    fun saveOtherPairing(id: String, serverId: String) {
-        otherNas().find { it.id == id }?.let { saveOther(it.copy(server = it.server.copy(serverId = serverId))) }
+    fun saveOtherPairing(id: String, serverId: String) = changeRecords { list ->
+        list.onEach { if (it.getString(KEY_ID) == id) it.put(KEY_SERVER_ID, serverId) }
     }
 
     /**
@@ -182,9 +193,7 @@ class CredentialStore(context: Context) {
      *
      * Return: nothing.
      */
-    fun removeOther(id: String) {
-        writeOthers(otherNas().filterNot { it.id == id })
-    }
+    fun removeOther(id: String) = changeRecords { list -> list.filterNot { it.getString(KEY_ID) == id } }
 
     /**
      * newOtherId() - a fresh id for another NAS
@@ -193,10 +202,27 @@ class CredentialStore(context: Context) {
      *
      * Return: the id, digits only.
      */
-    fun newOtherId(): String {
+    fun newOtherId(): String = synchronized(othersLock) {
         val next = others.getInt(KEY_NEXT_ID, FIRST_OTHER_ID)
         others.edit().putInt(KEY_NEXT_ID, next + 1).apply()
-        return next.toString()
+        next.toString()
+    }
+
+    /* The other NAS as they are saved, passwords still encrypted. */
+    private fun records(): List<JSONObject> {
+        val json = others.getString(KEY_LIST, null) ?: return emptyList()
+        val array = runCatching { JSONArray(json) }.getOrNull() ?: return emptyList()
+        return (0 until array.length()).map(array::getJSONObject)
+    }
+
+    private fun record(id: String): JSONObject? = records().find { it.getString(KEY_ID) == id }
+
+    /*
+     * Works on the saved records, never on the decrypted list: a NAS whose password cannot be read at this moment
+     * passes through untouched instead of being lost.
+     */
+    private fun changeRecords(change: (List<JSONObject>) -> List<JSONObject>) = synchronized(othersLock) {
+        others.edit().putString(KEY_LIST, JSONArray(change(records())).toString()).apply()
     }
 
     private fun readOther(o: JSONObject): OtherNas? {
@@ -211,39 +237,36 @@ class CredentialStore(context: Context) {
         return OtherNas(o.getString(KEY_ID), o.optString(KEY_NAME), server)
     }
 
-    private fun writeOthers(list: List<OtherNas>) {
-        val array = JSONArray()
-        list.forEach { nas ->
-            array.put(
-                JSONObject()
-                    .put(KEY_ID, nas.id)
-                    .put(KEY_NAME, nas.name)
-                    .put(KEY_HOST, nas.server.host)
-                    .put(KEY_USER, nas.server.username)
-                    .put(KEY_DOMAIN, nas.server.domain)
-                    .put(KEY_PASSWORD, encrypt(nas.server.password))
-                    .put(KEY_SERVER_ID, nas.server.serverId)
-            )
-        }
-        others.edit().putString(KEY_LIST, array.toString()).apply()
-    }
+    private fun toRecord(nas: OtherNas): JSONObject = JSONObject()
+        .put(KEY_ID, nas.id)
+        .put(KEY_NAME, nas.name)
+        .put(KEY_HOST, nas.server.host)
+        .put(KEY_USER, nas.server.username)
+        .put(KEY_DOMAIN, nas.server.domain)
+        .put(KEY_PASSWORD, encrypt(nas.server.password))
+        .put(KEY_SERVER_ID, nas.server.serverId)
 
-    private fun key(): SecretKey {
-        val keyStore = KeyStore.getInstance(KEYSTORE).apply { load(null) }
-        (keyStore.getKey(ALIAS, null) as? SecretKey)?.let { return it }
-        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE).apply {
-            init(
-                KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                    .setKeySize(256)
-                    .build()
-            )
-        }.generateKey()
-    }
+    /*
+     * The handle of the key, asked to the Keystore once. lazy lets one thread at a time in: two that created the key
+     * together would leave the passwords encrypted with the first one unreadable.
+     */
+    private val key: SecretKey by lazy { savedKey() ?: createKey() }
+
+    private fun savedKey(): SecretKey? =
+        KeyStore.getInstance(KEYSTORE).apply { load(null) }.getKey(ALIAS, null) as? SecretKey
+
+    private fun createKey(): SecretKey = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE).apply {
+        init(
+            KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(KEY_BITS)
+                .build()
+        )
+    }.generateKey()
 
     private fun encrypt(plain: String): String {
-        val cipher = Cipher.getInstance(TRANSFORMATION).apply { init(Cipher.ENCRYPT_MODE, key()) }
+        val cipher = Cipher.getInstance(TRANSFORMATION).apply { init(Cipher.ENCRYPT_MODE, key) }
         val sealed = cipher.iv + cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
         return Base64.encodeToString(sealed, Base64.NO_WRAP)
     }
@@ -251,7 +274,7 @@ class CredentialStore(context: Context) {
     private fun decrypt(stored: String): String {
         val sealed = Base64.decode(stored, Base64.NO_WRAP)
         val cipher = Cipher.getInstance(TRANSFORMATION).apply {
-            init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, sealed, 0, IV_SIZE))
+            init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BITS, sealed, 0, IV_SIZE))
         }
         return String(cipher.doFinal(sealed, IV_SIZE, sealed.size - IV_SIZE), Charsets.UTF_8)
     }
@@ -260,7 +283,9 @@ class CredentialStore(context: Context) {
         const val KEYSTORE = "AndroidKeyStore"
         const val ALIAS = "smbcommander-credentials"
         const val TRANSFORMATION = "AES/GCM/NoPadding"
+        const val KEY_BITS = 256
         const val IV_SIZE = 12
+        const val TAG_BITS = 128
         const val KEY_HOST = "host"
         const val KEY_USER = "user"
         const val KEY_DOMAIN = "domain"

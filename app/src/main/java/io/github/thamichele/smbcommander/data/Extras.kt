@@ -4,14 +4,17 @@
  * App lock, Wake-on-LAN, finding the NAS again, videos that start by themselves, and the like. Kept on the phone
  * only.
  *
- * Version: 1.28.6
+ * Version: 1.31.3
  */
 package io.github.thamichele.smbcommander.data
 
 import android.content.Context
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
+import android.os.SystemClock
+import android.provider.Settings
 import io.github.thamichele.smbcommander.core.NasException
+import io.github.thamichele.smbcommander.core.UnlockWindow
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -30,24 +33,45 @@ import java.net.InetAddress
 class Extras(context: Context) {
 
     private val prefs = context.getSharedPreferences("extras", Context.MODE_PRIVATE)
+    private val resolver = context.contentResolver
 
     /** Fingerprint, face or screen lock to open the app. */
     var lock: Boolean
         get() = prefs.getBoolean("lock", false)
         set(value) = prefs.edit().putBoolean("lock", value).apply()
 
-    /** When the app was last unlocked or last left while unlocked: other apps reach the NAS for a while after. */
+    /**
+     * When the app was last unlocked or last left while unlocked: other apps reach the NAS for a while after. Saving
+     * it also saves the time since the phone started, the one [pickerOpen] trusts: this date can be set back by hand.
+     */
     var lastUnlocked: Long
         get() = prefs.getLong("last_unlocked", 0)
-        set(value) = prefs.edit().putLong("last_unlocked", value).apply()
+        set(value) {
+            val now = moment()
+            prefs.edit()
+                .putLong("last_unlocked", value)
+                .putLong(KEY_UNLOCKED_SINCE_BOOT, now.sinceBootMs)
+                .putInt(KEY_UNLOCKED_BOOT, now.bootCount)
+                .apply()
+        }
 
     /**
      * pickerOpen() - tells whether other apps may use the NAS through the file picker
-     * @param now the time to check against
      *
      * Return: true always without the lock, else only shortly after the app was unlocked.
      */
-    fun pickerOpen(now: Long = System.currentTimeMillis()) = !lock || now - lastUnlocked < PICKER_WINDOW_MS
+    fun pickerOpen(): Boolean = !lock || UnlockWindow.isOpen(unlockedAt(), moment(), PICKER_WINDOW_MS)
+
+    private fun moment() = UnlockWindow.Moment(
+        sinceBootMs = SystemClock.elapsedRealtime(),
+        bootCount = Settings.Global.getInt(resolver, Settings.Global.BOOT_COUNT, 0),
+    )
+
+    /* Private: null when never unlocked, or unlocked with a version that saved the date alone. */
+    private fun unlockedAt(): UnlockWindow.Moment? {
+        if (!prefs.contains(KEY_UNLOCKED_SINCE_BOOT)) return null
+        return UnlockWindow.Moment(prefs.getLong(KEY_UNLOCKED_SINCE_BOOT, 0), prefs.getInt(KEY_UNLOCKED_BOOT, 0))
+    }
 
     var wakeOnLan: Boolean
         get() = prefs.getBoolean("wol", false)
@@ -82,6 +106,8 @@ class Extras(context: Context) {
 
     companion object {
         const val PICKER_WINDOW_MS = 10 * 60_000L
+        private const val KEY_UNLOCKED_SINCE_BOOT = "unlocked_since_boot"
+        private const val KEY_UNLOCKED_BOOT = "unlocked_boot"
         private const val KEY_AUTOPLAY_VIDEO = "autoplay_video"
         private const val KEY_SHOW_NAS_ON_FOLDERS = "show_nas_on_folders"
     }

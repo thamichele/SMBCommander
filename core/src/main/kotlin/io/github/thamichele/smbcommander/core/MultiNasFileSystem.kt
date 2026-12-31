@@ -9,7 +9,7 @@
  * hashed on the way, as for any other streamed copy. This class opens no connection itself and does not own the
  * file systems it routes to: closing it closes nothing.
  *
- * Version: 1.26.0
+ * Version: 1.31.3
  */
 package io.github.thamichele.smbcommander.core
 
@@ -30,7 +30,10 @@ class MultiNasFileSystem(
 
     override fun list(share: String, path: String): List<RemoteEntry> {
         if (NasShares.isRoot(share)) return sharesOf(share)
-        return target(share).list(NasShares.localOf(share), path).map { it.copy(share = share) }
+        val local = NasShares.localOf(share)
+        val entries = target(share).list(local, path)
+        // on the main NAS the names are already right: a large folder is not copied entry by entry
+        return if (local == share) entries else entries.map { it.copy(share = share) }
     }
 
     override fun stat(share: String, path: String): RemoteEntry? {
@@ -53,6 +56,9 @@ class MultiNasFileSystem(
         writable(share).createDirectory(NasShares.localOf(share), path)
 
     override fun delete(share: String, path: String) = writable(share).delete(NasShares.localOf(share), path)
+
+    override fun deleteIfEmpty(share: String, path: String): Boolean =
+        writable(share).deleteIfEmpty(NasShares.localOf(share), path)
 
     override fun rename(share: String, from: String, to: String, replace: Boolean) =
         writable(share).rename(NasShares.localOf(share), from, to, replace)

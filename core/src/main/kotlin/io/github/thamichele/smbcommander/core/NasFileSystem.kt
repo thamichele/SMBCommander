@@ -9,7 +9,7 @@
  * The extension functions at the end are the steps many features repeat (create a chain of folders, read or write a
  * small list kept on the NAS, drop a folder left empty), written once here.
  *
- * Version: 1.28.6
+ * Version: 1.31.3
  */
 package io.github.thamichele.smbcommander.core
 
@@ -174,6 +174,17 @@ interface NasFileSystem : Closeable {
     fun delete(share: String, path: String)
 
     /**
+     * deleteIfEmpty() - deletes a folder only if nothing is inside it
+     * @param share the share
+     * @param path the folder
+     *
+     * The NAS itself checks and deletes in one step: a file that arrives a moment before is never lost.
+     *
+     * Return: true when deleted, false when the NAS refused because the folder holds something.
+     */
+    fun deleteIfEmpty(share: String, path: String): Boolean
+
+    /**
      * rename() - renames or moves inside one share, instantly and without copying
      * @param share the share
      * @param from the current path
@@ -255,7 +266,7 @@ fun <T : Any> NasFileSystem.unlessGone(share: String, path: String, block: () ->
  * @param known folders already checked or created in this run, updated here; null to check them all
  *
  * A long run (the backup, an extraction) passes the same set to every call, so each folder costs one look on the
- * NAS at most.
+ * NAS at most. A folder that another job creates at the same moment is fine too.
  *
  * Return: nothing.
  */
@@ -265,8 +276,17 @@ fun NasFileSystem.makeDirs(share: String, dir: String, known: MutableSet<String>
         if (part.isEmpty()) continue
         current = RemotePath.child(current, part)
         if (known != null && current in known) continue
-        if (stat(share, current) == null) createDirectory(share, current)
+        if (stat(share, current) == null) createIfMissing(share, current)
         known?.add(current)
+    }
+}
+
+/* Creates a folder found missing a moment ago; not an error when someone else made it in between. */
+private fun NasFileSystem.createIfMissing(share: String, dir: String) {
+    try {
+        createDirectory(share, dir)
+    } catch (e: Exception) {
+        if (stat(share, dir)?.isDirectory != true) throw e
     }
 }
 
@@ -278,7 +298,7 @@ fun NasFileSystem.makeDirs(share: String, dir: String, known: MutableSet<String>
  * Return: nothing; a folder already gone or still holding something stays as it is.
  */
 fun NasFileSystem.removeIfEmpty(share: String, dir: String) {
-    if (stat(share, dir) != null && list(share, dir).isEmpty()) delete(share, dir)
+    if (stat(share, dir) != null && list(share, dir).isEmpty()) deleteIfEmpty(share, dir)
 }
 
 /**

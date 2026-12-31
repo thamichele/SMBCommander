@@ -4,7 +4,7 @@
  * Says how many photos are still to save, how the last run went and the error, if any; quiet when there is nothing to
  * say. Running the backup is PhotoBackupWorker's job.
  *
- * Version: 1.28.6
+ * Version: 1.31.3
  */
 package io.github.thamichele.smbcommander.backup
 
@@ -47,7 +47,7 @@ object BackupNotifier {
             manager.cancel(NOTIFICATION_ID)
             return
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && manager.getNotificationChannel(CHANNEL) == null) {
+        if (manager.getNotificationChannel(CHANNEL) == null) {
             manager.createNotificationChannel(
                 NotificationChannel(CHANNEL, "Stato del backup", NotificationManager.IMPORTANCE_LOW).apply {
                     description = "Foto ancora da salvare, ultimo backup ed errori"
@@ -85,6 +85,6 @@ object BackupNotifier {
         manager.notify(NOTIFICATION_ID, notification)
     }
 
-    private fun allowed(context: Context) = Build.VERSION.SDK_INT < 33 ||
+    private fun allowed(context: Context) = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 }

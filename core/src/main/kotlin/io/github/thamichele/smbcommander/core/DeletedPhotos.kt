@@ -4,13 +4,16 @@
  * A hidden file inside the backup folder, one "size sha256" per line. It lives on the NAS, not on the phone, so the
  * backup still skips those photos after the app is reinstalled. Hashing the photos is the caller's job.
  *
- * Version: 1.28.6
+ * Version: 1.31.3
  */
 package io.github.thamichele.smbcommander.core
 
 /**
  * Photos deleted from the backup folder on purpose, kept in a hidden file inside that folder ("size sha256" per line).
  * It lives on the NAS, not on the phone, so the backup still skips them after the app is reinstalled.
+ *
+ * [add] and [remove] read the whole file and write it back: they run one at a time, or the gallery and the quick
+ * cleanup working together would undo each other's change.
  */
 object DeletedPhotos {
 
@@ -47,12 +50,14 @@ object DeletedPhotos {
      * @param entries lines made by [entry]
      *
      * Context: blocking.
-     * Return: nothing.
+     * Return: nothing; the file is not written when all of [entries] were already in it.
      */
+    @Synchronized
     fun add(fs: NasFileSystem, share: String, folder: String, entries: Collection<String>) {
         if (entries.isEmpty()) return
-        val all = read(fs, share, folder) + entries
-        fs.writeText(share, RemotePath.child(folder, FILE_NAME), all.joinToString("\n", postfix = "\n"))
+        val before = read(fs, share, folder)
+        val all = before + entries
+        if (all.size > before.size) write(fs, share, folder, all)
     }
 
     /**
@@ -65,13 +70,16 @@ object DeletedPhotos {
      * Context: blocking.
      * Return: nothing; the file is not written when none of [entries] was in it.
      */
+    @Synchronized
     fun remove(fs: NasFileSystem, share: String, folder: String, entries: Collection<String>) {
         if (entries.isEmpty()) return
         val before = read(fs, share, folder)
         val all = before - entries.toSet()
-        if (all.size == before.size) return
-        fs.writeText(share, RemotePath.child(folder, FILE_NAME), all.joinToString("\n", postfix = if (all.isEmpty()) "" else "\n"))
+        if (all.size < before.size) write(fs, share, folder, all)
     }
+
+    private fun write(fs: NasFileSystem, share: String, folder: String, lines: Set<String>) =
+        fs.writeText(share, RemotePath.child(folder, FILE_NAME), lines.joinToString("") { "$it\n" })
 
     /**
      * sizes() - the sizes in the list

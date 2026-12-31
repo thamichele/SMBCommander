@@ -9,7 +9,7 @@
  * It does not decide when a preview is animated: that is the screen's job
  * (VideoFrameCycle.kt). The switch that turns it all off lives here too.
  *
- * Version: 1.27.0
+ * Version: 1.31.3
  */
 package io.github.thamichele.smbcommander.data
 
@@ -93,25 +93,24 @@ class VideoFrames(
      *
      * While a video plays, new frames wait: the player needs the NAS more.
      *
-     * Context: suspends; cancelling stops the reads on the NAS between two frames.
+     * Context: suspends, off the main thread; cancelling stops the reads on the NAS between two frames.
      * Return: the frames in the order to show them, empty when the video cannot be read.
      */
-    suspend fun get(video: RemoteEntry): List<File> {
+    suspend fun get(video: RemoteEntry): List<File> = withContext(Dispatchers.IO) {
         val key = keyOf(video)
-        cached(key)?.let { return it }
-        if (key in unreadable) return emptyList()
+        cached(key)?.let { return@withContext it }
+        if (key in unreadable) return@withContext emptyList()
         // the player and the frames would compete for the same connection
         SmbDataSource.playing.first { it == 0 }
         val lock = making.getOrPut(key) { Mutex() }
         try {
             lock.withLock {
-                cached(key)?.let { return it }
-                permits.withPermit { withContext(Dispatchers.IO) { make(video, key) } }
+                if (cached(key) == null && key !in unreadable) permits.withPermit { make(video, key) }
             }
         } finally {
             if (!lock.isLocked) making.remove(key, lock)
         }
-        return cached(key) ?: emptyList()
+        cached(key).orEmpty()
     }
 
     /*
@@ -132,45 +131,41 @@ class VideoFrames(
         return found
     }
 
-    /* Private, on the IO dispatcher: reads the frames over SMB and saves them; marks the video if it fails. */
+    /*
+     * Private, on the IO dispatcher: reads the frames over SMB and saves them. Whatever goes wrong, the video simply
+     * keeps its still thumbnail; only a video that cannot be decoded is not asked again.
+     */
     private suspend fun make(video: RemoteEntry, key: String) {
         val job = currentCoroutineContext()[Job]
-        val frames = try {
-            atBackgroundPriority { read(video) { job?.isActive != false } }
+        try {
+            save(key, atBackgroundPriority { read(video) { job?.isActive != false } })
         } catch (e: CancellationException) {
             throw e
+        } catch (e: UnreadableMediaException) {
+            unreadable += key
+            return
         } catch (e: Exception) {
-            // a broken or unusual video simply keeps its still thumbnail
-            unreadable += key
+            // the NAS did not answer or the storage is full: tried again when the preview comes back
+            return
+        } catch (e: OutOfMemoryError) {
             return
         }
-        if (frames.isEmpty()) {
-            unreadable += key
-            return
-        }
-        save(key, frames)
         if (created.incrementAndGet() % TRIM_EVERY == 0) trim()
     }
 
-    /* Private: the frames of [video], scaled down; stops early when [wanted] turns false. */
+    /* Private: the frames of [video], scaled down, one at least; stops early when [wanted] turns false. */
     private fun read(video: RemoteEntry, wanted: () -> Boolean): List<Bitmap> =
-        repository.fs().openRandom(video.share, video.path).use { reader ->
-            val retriever = MediaMetadataRetriever()
-            try {
-                retriever.setDataSource(ReaderDataSource(reader))
-                val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0
-                val frames = ArrayList<Bitmap>(VideoFramePlan.MAX_FRAMES)
-                for (at in VideoFramePlan.positions(duration)) {
-                    if (!wanted()) {
-                        frames.forEach { it.recycle() }
-                        throw CancellationException("Anteprima non più visibile")
-                    }
-                    frameAt(retriever, at)?.let { frames += it }
+        repository.fs().readMedia(video.share, video.path) { retriever ->
+            val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0
+            val frames = ArrayList<Bitmap>(VideoFramePlan.MAX_FRAMES)
+            for (at in VideoFramePlan.positions(duration)) {
+                if (!wanted()) {
+                    frames.forEach { it.recycle() }
+                    throw CancellationException("Anteprima non più visibile")
                 }
-                frames
-            } finally {
-                retriever.release()
+                frameAt(retriever, at)?.let { frames += it }
             }
+            frames.takeIf { it.isNotEmpty() }
         }
 
     /* Private: one frame near [atMs], already small where Android can do it while decoding. */
@@ -196,14 +191,8 @@ class VideoFrames(
 
     /* Private: writes the frames as JPEGs, the first one last (see cached()), and frees them. */
     private fun save(key: String, frames: List<Bitmap>) {
-        dir.mkdirs()
         try {
-            for (i in frames.indices.reversed()) {
-                val target = file(key, i)
-                val temp = File.createTempFile(target.name, PART_SUFFIX, dir)
-                temp.outputStream().use { frames[i].compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, it) }
-                if (!temp.renameTo(target)) temp.delete()
-            }
+            for (i in frames.indices.reversed()) writeCopy(file(key, i)) { frames[i].writeJpeg(it, JPEG_QUALITY) }
         } finally {
             frames.forEach { it.recycle() }
         }
@@ -216,20 +205,7 @@ class VideoFrames(
      * Return: nothing.
      */
     @Synchronized
-    fun trim() {
-        val files = dir.listFiles()?.sortedByDescending { it.lastModified() } ?: return
-        val stale = System.currentTimeMillis() - STALE_PART_MS
-        var total = 0L
-        for (f in files) {
-            // a frame being written right now is left alone; one left by a crash goes
-            if (f.name.endsWith(PART_SUFFIX)) {
-                if (f.lastModified() < stale) f.delete()
-                continue
-            }
-            total += f.length()
-            if (total > MAX_BYTES) f.delete()
-        }
-    }
+    fun trim() = trimCache(dir, MAX_BYTES)
 
     private fun file(key: String, index: Int) = File(dir, "$key-$index.jpg")
 
@@ -243,8 +219,6 @@ class VideoFrames(
         private const val JPEG_QUALITY = 75
         private const val TRIM_EVERY = 25
         private const val US_PER_MS = 1_000L
-        private const val PART_SUFFIX = ".part"
-        private const val STALE_PART_MS = 60_000L
 
         /* Box the decoder scales into, keeping the shape; shrink() then sets the exact size. */
         private const val SCALED_BOX_PX = 1_024

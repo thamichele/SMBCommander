@@ -72,7 +72,25 @@ class FakeNasFileSystem : NasFileSystem {
         if (!files.keys.removeAll { it == k || it.startsWith("$k/") }) throw NasException("not found")
     }
 
+    override fun deleteIfEmpty(share: String, path: String): Boolean {
+        beforeDelete(path)
+        // folders exist only through their files: one with nothing inside is already gone
+        return files.keys.none { it.startsWith("${key(share, path)}/") }
+    }
+
+    /** Runs before each rename: lets a test take a name "from another device" just before it is given. */
+    var beforeRename: (to: String) -> Unit = {}
+
+    /** Runs after each rename that worked: throwing here is a connection lost before the answer. */
+    var afterRename: (to: String) -> Unit = {}
+
     override fun rename(share: String, from: String, to: String, replace: Boolean) {
+        beforeRename(to)
+        renameNow(share, from, to, replace)
+        afterRename(to)
+    }
+
+    private fun renameNow(share: String, from: String, to: String, replace: Boolean) {
         val f = key(share, from)
         val t = key(share, to)
         if (!replace && (t in files || files.keys.any { it.startsWith("$t/") })) throw NasException("exists")
@@ -105,9 +123,13 @@ class FakeNasFileSystem : NasFileSystem {
         }
     }
 
+    /** Runs after each copy: lets a test change the original folder while a transfer is under way. */
+    var afterCopy: (from: String) -> Unit = {}
+
     override fun copyFile(fromShare: String, from: String, toShare: String, to: String, progress: Progress): String? {
         files[key(toShare, to)] = corrupt((files[key(fromShare, from)] ?: throw NasException("not found")).copyOf())
         modified[key(toShare, to)] = ++clock
+        afterCopy(from)
         return null
     }
 

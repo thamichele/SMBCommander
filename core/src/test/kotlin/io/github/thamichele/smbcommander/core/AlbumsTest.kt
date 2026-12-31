@@ -1,7 +1,7 @@
 /*
  * AlbumsTest.kt - tests of the albums of the gallery and of what the index knows about them
  *
- * Version: 1.20.0
+ * Version: 1.31.3
  */
 package io.github.thamichele.smbcommander.core
 
@@ -39,6 +39,13 @@ class AlbumsTest {
         )
         assertEquals(listOf("Amici", "zoo", "2026/01", "2025/12"), albums(index).map { it.name })
         assertEquals(listOf(false, false, true, true), albums(index).map { it.isDated })
+    }
+
+    @Test
+    fun numbersInAlbumNamesAreComparedByValue() {
+        val folders = listOf("Gita 10", "Gita 9", "Gita 01", "2026/9", "2026/10").associate { "Backup/$it" to listOf(photo("Backup/$it/a.jpg")) }
+        val names = Albums.list("Backup", folders, emptyList()) { it.modified }.map { it.name }
+        assertEquals(listOf("Gita 01", "Gita 9", "Gita 10", "2026/10", "2026/9"), names)
     }
 
     @Test
@@ -134,5 +141,14 @@ class AlbumsTest {
         assertNull(fs.stat("foto", "Backup/2026/10/a.jpg"))
         assertEquals("già lì", fs.read("foto", "Backup/Vacanze/a.jpg"))
         assertEquals("nuova", fs.read("foto", target))
+    }
+
+    @Test
+    fun holdsOnlyTheFolderItself() {
+        val paths = listOf("x.jpg", "a/x.jpg", "ab/x.jpg", "a/b/x.jpg", "Foto/2026/x.jpg")
+        val albums = listOf("", "a", "ab", "a/b", "Foto", "Foto/2026")
+        for (path in paths) for (album in albums) {
+            assertEquals("$path in $album", path.substringBeforeLast('/', "") == album, Albums.holds(album, path))
+        }
     }
 }

@@ -72,4 +72,34 @@ class GalleryIndexTest {
         index.move(photo, "Vacanze/a.jpg")
         assertTrue(index.version > afterAdd)
     }
+
+    @Test
+    fun removingNothingIsNotAChange() {
+        val index = GalleryIndex(listOf(photo("2026/10/a.jpg"), photo("2026/10/b.jpg")))
+        val start = index.version
+        index.remove { it.path == "2026/10/x.jpg" }
+        assertEquals(start, index.version)
+        index.remove { it.path == "2026/10/a.jpg" }
+        assertTrue(index.version > start)
+        assertEquals(listOf("2026/10/b.jpg"), index.all().map { it.path })
+    }
+
+    @Test
+    fun insideAnyAgreesWithIsInside() {
+        val paths = listOf("", "foto", "foto/a", "foto/ab", "foto/a/b.jpg", "foto/a/b.jpg.bak", "video/a/b.jpg")
+        val dirs = listOf(emptySet(), setOf(""), setOf("foto/a"), setOf("foto/a/b.jpg"), setOf("video", "foto/ab"))
+        for (path in paths) for (dir in dirs) {
+            assertEquals("$path in $dir", dir.any { RemotePath.isInside(path, it) }, GalleryIndex.isInsideAny(path, dir))
+        }
+    }
+
+    @Test
+    fun folderMonthWinsAndTheRestComesFromNameOrFile() {
+        val cal = Calendar.getInstance().apply { set(2015, Calendar.JUNE, 7, 8, 9, 5) }
+        // the name says another month: the folder decides, the file date orders
+        val other = GalleryDates.of(photo("2026/10/IMG_20200101_101112.jpg", modified = cal.timeInMillis))
+        assertEquals(GalleryDates.Taken(2026, 10, 20150607080905L), other)
+        // a day without a time counts from midnight
+        assertEquals(GalleryDates.Taken(2020, 8, 20200801000000L), GalleryDates.of(photo("Varie/2020-08-01.jpg")))
+    }
 }

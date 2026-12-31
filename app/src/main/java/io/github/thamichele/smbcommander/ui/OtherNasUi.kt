@@ -4,7 +4,7 @@
  * Shows the NAS added next to the main one and lets the user add, change or forget them. Connecting, saving and
  * encrypting the password is the job of AppViewModel and NasRepository; this file only draws.
  *
- * Version: 1.26.0
+ * Version: 1.31.3
  */
 package io.github.thamichele.smbcommander.ui
 
@@ -133,7 +133,8 @@ fun NasDialog(vm: AppViewModel, editing: OtherNas?, onDismiss: () -> Unit) {
     var name by rememberSaveable { mutableStateOf(editing?.name.orEmpty()) }
     var host by rememberSaveable { mutableStateOf(editing?.server?.host.orEmpty()) }
     var user by rememberSaveable { mutableStateOf(editing?.server?.username.orEmpty()) }
-    var password by rememberSaveable { mutableStateOf("") }
+    // only in memory: the saved state of the app is written by Android in clear
+    var password by remember { mutableStateOf("") }
     var domain by rememberSaveable { mutableStateOf(editing?.server?.domain.orEmpty()) }
     val ready = host.isNotBlank() && user.isNotBlank() && (editing != null || password.isNotEmpty()) && !saving
 

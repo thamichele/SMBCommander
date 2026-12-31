@@ -4,7 +4,7 @@
  * Runs the jobs in order, with pause, resume and cancel, and carries a job on after a dropped connection. The copying
  * itself is Transfers' and PhoneUploads' job; keeping the app alive is TransferService's.
  *
- * Version: 1.28.6
+ * Version: 1.31.3
  */
 package io.github.thamichele.smbcommander.data
 
@@ -15,7 +15,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -76,13 +78,15 @@ class TransferQueue(
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val ids = AtomicLong()
-    private val works = ConcurrentHashMap<Long, TransferWork>()
+    private val works = ConcurrentHashMap<Long, Work>()
     private val wake = Channel<Unit>(Channel.CONFLATED)
 
-    @Volatile
+    /*
+     * Held while a job is chosen, paused, resumed or cancelled: a pause that arrives between the choice of a job and
+     * its start must still find it. Guards [running] and [pauseRequested].
+     */
+    private val lock = Any()
     private var running: Job? = null
-
-    @Volatile
     private var pauseRequested = false
 
     private val _jobs = MutableStateFlow<List<TransferJob>>(emptyList())
@@ -98,36 +102,33 @@ class TransferQueue(
 
     init {
         scope.launch {
-            while (true) {
-                // paused jobs come first again on resume: they are older than the waiting ones
-                val next = if (_paused.value) null else _jobs.value.firstOrNull { it.state == TransferJob.State.Waiting }
-                if (next == null) {
-                    wake.receive()
-                    continue
-                }
-                val work = works[next.id]
-                if (work == null) {
-                    set(next.id) { it.copy(state = TransferJob.State.Cancelled) }
-                    continue
-                }
-                val job = launch { run(next.id, work) }
-                running = job
-                job.join()
-                running = null
-            }
+            while (true) startNext(this)?.join() ?: wake.receive()
         }
+    }
+
+    /* A job's work, and what to do when the job is given up for good without having succeeded. */
+    private class Work(val run: TransferWork, val onDropped: () -> Unit)
+
+    /* Starts the oldest waiting job; paused ones come first again on resume. Null when there is nothing to start. */
+    private fun startNext(worker: CoroutineScope): Job? = synchronized(lock) {
+        if (_paused.value) return null
+        val next = _jobs.value.firstOrNull { it.state == TransferJob.State.Waiting } ?: return null
+        val work = works.getValue(next.id)
+        pauseRequested = false
+        worker.launch { run(next.id, work.run) }.also { running = it }
     }
 
     /**
      * enqueue() - adds a job at the end of the queue
      * @param label what the card shows, such as "Copia «Foto» in Archivio"
+     * @param onDropped called when the job is cancelled, or forgotten after it failed: it will not run again
      * @param work the job itself
      *
      * Return: the id of the job.
      */
-    fun enqueue(label: String, work: TransferWork): Long {
+    fun enqueue(label: String, onDropped: () -> Unit = {}, work: TransferWork): Long {
         val id = ids.incrementAndGet()
-        works[id] = work
+        works[id] = Work(work, onDropped)
         _jobs.update { it + TransferJob(id, label) }
         wake.trySend(Unit)
         return id
@@ -138,11 +139,10 @@ class TransferQueue(
      *
      * Return: nothing.
      */
-    fun pause() {
+    fun pause(): Unit = synchronized(lock) {
         if (_jobs.value.none { it.busy }) return
         _paused.value = true
         pauseRequested = true
-        if (running == null) pauseRequested = false
         running?.cancel()
     }
 
@@ -151,9 +151,9 @@ class TransferQueue(
      *
      * Return: nothing.
      */
-    fun resume() {
+    fun resume(): Unit = synchronized(lock) {
         _paused.value = false
-        _jobs.update { list -> list.map { if (it.state == TransferJob.State.Paused) it.copy(state = TransferJob.State.Waiting) else it } }
+        setWhere({ it.state == TransferJob.State.Paused }) { it.copy(state = TransferJob.State.Waiting) }
         wake.trySend(Unit)
     }
 
@@ -163,9 +163,9 @@ class TransferQueue(
      *
      * Return: nothing.
      */
-    fun retry(id: Long) {
+    fun retry(id: Long): Unit = synchronized(lock) {
         if (works[id] == null) return
-        set(id) { if (it.state == TransferJob.State.Failed) it.copy(state = TransferJob.State.Waiting, error = null) else it }
+        setWhere({ it.id == id && it.state == TransferJob.State.Failed }) { it.copy(state = TransferJob.State.Waiting, error = null) }
         wake.trySend(Unit)
     }
 
@@ -174,13 +174,13 @@ class TransferQueue(
      *
      * Return: nothing.
      */
-    fun cancelAll() {
+    fun cancelAll(): Unit = synchronized(lock) {
         pauseRequested = false
         _paused.value = false
-        _jobs.update { list ->
-            list.map { if (it.state == TransferJob.State.Waiting || it.state == TransferJob.State.Paused) it.copy(state = TransferJob.State.Cancelled) else it }
-        }
+        val held = _jobs.value.filter { it.state == TransferJob.State.Waiting || it.state == TransferJob.State.Paused }.map { it.id }.toSet()
+        setWhere({ it.id in held }) { it.copy(state = TransferJob.State.Cancelled) }
         running?.cancel()
+        held.forEach(::drop)
     }
 
     /**
@@ -188,72 +188,90 @@ class TransferQueue(
      *
      * Return: nothing.
      */
-    fun clearFinished() {
-        _jobs.value.filter { it.finished }.forEach { works.remove(it.id) }
-        _jobs.update { list -> list.filterNot { it.finished } }
+    fun clearFinished(): Unit = synchronized(lock) {
+        val ended = _jobs.value.filter { it.finished }.map { it.id }.toSet()
+        _jobs.update { list -> list.filterNot { it.id in ended } }
+        ended.forEach(::drop)
+    }
+
+    /* Forgets the work of a job that will not run again; what the job kept on the phone is deleted off this thread. */
+    private fun drop(id: Long) {
+        val work = works.remove(id) ?: return
+        scope.launch { work.onDropped() }
     }
 
     private suspend fun run(id: Long, work: TransferWork) {
         var attempt = 0
-        while (true) {
-            set(id) { it.copy(state = TransferJob.State.Running, retryIn = 0) }
-            val failure: Exception = try {
-                // interruptible: cancelling interrupts the thread, which the SMB copy loops check
-                var shownAt = 0L
-                var shownName: String? = null
-                val note = runInterruptible {
-                    work(repository.fs()) { name, done, total ->
-                        // called at every block copied: the card and the notification follow a few times a second,
-                        // and at once for a new file or its end
-                        val now = System.currentTimeMillis()
-                        if (name != shownName || done == total || now - shownAt >= PROGRESS_EVERY_MS) {
-                            shownAt = now
-                            shownName = name
-                            set(id) { it.copy(current = name, done = done, total = total) }
-                        }
-                    }
+        try {
+            while (true) {
+                set(id) { it.copy(state = TransferJob.State.Running, retryIn = 0) }
+                val failure = try {
+                    return end(id, TransferJob.State.Done, note = perform(id, work))
+                } catch (e: InterruptedException) {
+                    throw e
+                } catch (e: Exception) {
+                    // a pause or a cancel may surface as any error of the NAS library: it is not a failure of the job
+                    currentCoroutineContext().ensureActive()
+                    e
                 }
-                return end(id, TransferJob.State.Done, note = note)
-            } catch (e: CancellationException) {
-                return stopped(id)
-            } catch (e: InterruptedException) {
-                return stopped(id)
-            } catch (e: Exception) {
-                e
-            }
-            if (!isConnectionLost(failure) || attempt >= RETRY_SECONDS.size) {
-                return end(id, TransferJob.State.Failed, error = describe(failure))
-            }
-            val wait = RETRY_SECONDS[attempt++]
-            try {
-                for (left in wait downTo 1) {
-                    set(id) { it.copy(state = TransferJob.State.Retrying, retryIn = left, error = describe(failure)) }
-                    delay(1_000)
+                if (!isConnectionLost(failure) || attempt >= RETRY_SECONDS.size) {
+                    return end(id, TransferJob.State.Failed, error = describe(failure))
                 }
-            } catch (e: CancellationException) {
-                return stopped(id)
+                waitToRetry(id, RETRY_SECONDS[attempt++], describe(failure))
+            }
+        } catch (e: CancellationException) {
+            stopped(id)
+        } catch (e: InterruptedException) {
+            stopped(id)
+        }
+    }
+
+    /* Runs the work once. Interruptible: cancelling interrupts the thread, which the SMB copy loops check. */
+    private suspend fun perform(id: Long, work: TransferWork): String? {
+        var shownAt = 0L
+        var shownName: String? = null
+        return runInterruptible {
+            work(repository.fs()) { name, done, total ->
+                // called at every block copied: the card and the notification follow a few times a second,
+                // and at once for a new file or its end
+                val now = System.currentTimeMillis()
+                if (name != shownName || done == total || now - shownAt >= PROGRESS_EVERY_MS) {
+                    shownAt = now
+                    shownName = name
+                    set(id) { it.copy(current = name, done = done, total = total) }
+                }
             }
         }
     }
 
-    /** The job was cancelled: by a pause, which keeps it for later, or by the user. */
-    private fun stopped(id: Long) {
-        if (pauseRequested) {
-            pauseRequested = false
-            set(id) { it.copy(state = TransferJob.State.Paused, retryIn = 0) }
-        } else {
-            end(id, TransferJob.State.Cancelled)
+    private suspend fun waitToRetry(id: Long, seconds: Int, error: String) {
+        for (left in seconds downTo 1) {
+            set(id) { it.copy(state = TransferJob.State.Retrying, retryIn = left, error = error) }
+            delay(1_000)
         }
+    }
+
+    /* The job was stopped: by a pause, which keeps it for later, or by the user. */
+    private fun stopped(id: Long): Unit = synchronized(lock) {
+        if (!pauseRequested) return end(id, TransferJob.State.Cancelled)
+        pauseRequested = false
+        // resumed before the job had time to stop: it goes on, instead of staying paused in a queue that runs
+        val state = if (_paused.value) TransferJob.State.Paused else TransferJob.State.Waiting
+        set(id) { it.copy(state = state, retryIn = 0) }
     }
 
     private fun end(id: Long, state: TransferJob.State, error: String? = null, note: String? = null) {
         set(id) { it.copy(state = state, error = error, note = note, retryIn = 0) }
-        if (state == TransferJob.State.Done || state == TransferJob.State.Cancelled) works.remove(id)
+        // a failed job keeps its work, for "Riprova"
+        if (state == TransferJob.State.Done) works.remove(id)
+        if (state == TransferJob.State.Cancelled) drop(id)
         _jobs.value.firstOrNull { it.id == id }?.let { _finished.tryEmit(it) }
     }
 
-    private fun set(id: Long, change: (TransferJob) -> TransferJob) =
-        _jobs.update { list -> list.map { if (it.id == id) change(it) else it } }
+    private fun set(id: Long, change: (TransferJob) -> TransferJob) = setWhere({ it.id == id }, change)
+
+    private fun setWhere(which: (TransferJob) -> Boolean, change: (TransferJob) -> TransferJob) =
+        _jobs.update { list -> list.map { if (which(it)) change(it) else it } }
 
     private companion object {
         /** Waits before each new attempt after a dropped connection: about 4 minutes in all, then the job fails. */

@@ -5,7 +5,7 @@
  * every later view loads it from the phone. Video frames, song covers and the first page of a PDF become pictures the
  * same way. The originals stay on the NAS and are never changed. Animated video previews are VideoFrames' job.
  *
- * Version: 1.28.6
+ * Version: 1.31.3
  */
 package io.github.thamichele.smbcommander.data
 
@@ -30,6 +30,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
@@ -52,7 +53,7 @@ val RemoteEntry.isVideo: Boolean get() = !isDirectory && extension in ThumbnailC
 val RemoteEntry.isMedia: Boolean get() = isImage || isVideo
 
 val RemoteEntry.isAudio: Boolean get() = !isDirectory && extension in ThumbnailCache.AUDIO_EXTENSIONS
-private val RemoteEntry.isPdf: Boolean get() = !isDirectory && extension == "pdf"
+private val RemoteEntry.isPdf: Boolean get() = !isDirectory && extension == PDF_EXTENSION
 
 /** Files with a picture of their own in lists: photos, videos, the first page of a PDF, the cover of a song. */
 val RemoteEntry.hasPicture: Boolean get() = isMedia || isAudio || (isPdf && size <= ThumbnailCache.MAX_PDF_BYTES)
@@ -70,6 +71,7 @@ enum class ImageSize(val folder: String, val quality: Int, val maxBytes: Long) {
 }
 
 private const val MB = 1024L * 1024
+private const val PDF_EXTENSION = "pdf"
 
 /** Coil model for a cached copy of an image on the NAS. Size and date are part of it, so an edited photo refreshes. */
 data class Thumb(
@@ -93,14 +95,17 @@ class ThumbnailCache(private val dir: File, private val repository: NasRepositor
     // behind a grid full of thumbnails
     private val thumbPermits = Semaphore(THUMBS_AT_ONCE)
     private val previewPermits = Semaphore(PREVIEWS_AT_ONCE)
-    /** The background fill of [warmUp]: two downloads at most, besides those of the screen. */
+    /** The background fill of [warmUp] and [background]: two downloads at most, besides those of the screen. */
     private val warmPermits = Semaphore(WARM_UPS_AT_ONCE)
 
     /** One lock per copy being made: a photo asked twice at once (ahead of the screen, then on it) is read once. */
     private val making = ConcurrentHashMap<String, Mutex>()
 
-    /** Files found without a picture during this run. */
-    private val noPicture: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    /**
+     * Copies that cannot be made because of the file itself (a song without a cover, a broken photo or video, a locked
+     * PDF): tried once per run, not at every scroll. An error of the NAS never ends here, so those are tried again.
+     */
+    private val unreadable: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     /**
      * get() - the copy of a photo, made now when it is not on the phone yet
@@ -112,8 +117,6 @@ class ThumbnailCache(private val dir: File, private val repository: NasRepositor
     suspend fun get(thumb: Thumb): File {
         val name = key(thumb)
         val target = file(name, thumb.variant)
-        // songs without a cover and unreadable PDFs are asked once per run, not at every scroll
-        if (name in noPicture) throw IllegalStateException("Nessuna immagine")
         if (target.exists()) {
             target.setLastModified(System.currentTimeMillis())
             learnRatio(thumb, name, target)
@@ -124,30 +127,35 @@ class ThumbnailCache(private val dir: File, private val repository: NasRepositor
         return target
     }
 
-    /** Makes the copy at [target] if it is still missing, one maker per copy, within [permits] when given. */
-    private suspend fun make(thumb: Thumb, target: File, permits: Semaphore?) {
+    /* Private: makes the copy at [target] if it is still missing, one maker per copy, within [permits]. */
+    private suspend fun make(thumb: Thumb, target: File, permits: Semaphore) {
         val lock = making.getOrPut(target.path) { Mutex() }
         try {
-            lock.withLock {
-                (permits ?: NO_LIMIT).withPermit {
-                    withContext(Dispatchers.IO) {
-                        if (!target.exists()) {
-                            val job = currentCoroutineContext()[Job]
-                            // a photo scrolled past (or dragged past with the date bar) stops downloading at once
-                            val wanted = { job?.isActive != false }
-                            // thumbnails are made at low priority: the CPU goes first to the screen, which keeps
-                            // scrolling smoothly while dozens of them are being made
-                            if (thumb.variant == ImageSize.Thumb) atBackgroundPriority { create(thumb, wanted) } else create(thumb, wanted)
-                            // the cache keeps itself small while photos are browsed, not only at the next start
-                            if (created.incrementAndGet() % TRIM_EVERY == 0) runCatching { trim() }
-                        }
-                    }
-                }
-            }
+            // the turn first, then the lock: who holds the lock is always working, never waiting behind others
+            permits.withPermit { lock.withLock { withContext(Dispatchers.IO) { makeNow(thumb, target) } } }
         } finally {
             // nobody else waiting: the lock is not needed any more
             if (!lock.isLocked) making.remove(target.path, lock)
         }
+    }
+
+    /* Private, on the IO dispatcher with the lock of [target]: the making itself, and what follows from it. */
+    private suspend fun makeNow(thumb: Thumb, target: File) {
+        if (target.exists()) return
+        if (target.path in unreadable) throw UnreadableMediaException(NO_PICTURE)
+        val job = currentCoroutineContext()[Job]
+        // a photo scrolled past (or dragged past with the date bar) stops downloading at once
+        val wanted = { job?.isActive != false }
+        try {
+            // thumbnails are made at low priority: the CPU goes first to the screen, which keeps scrolling smoothly
+            // while dozens of them are being made
+            if (thumb.variant == ImageSize.Thumb) atBackgroundPriority { create(thumb, wanted) } else create(thumb, wanted)
+        } catch (e: UnreadableMediaException) {
+            unreadable += target.path
+            throw e
+        }
+        // the cache keeps itself small while photos are browsed, not only at the next start
+        if (created.incrementAndGet() % TRIM_EVERY == 0) runCatching { trim() }
     }
 
     /**
@@ -165,29 +173,15 @@ class ThumbnailCache(private val dir: File, private val repository: NasRepositor
         val budget = ImageSize.Thumb.maxBytes * WARM_UP_SHARE_PERCENT / PERCENT
         val used = AtomicLong()
         val learnt = AtomicInteger()
+        val next = AtomicInteger()
         try {
             coroutineScope {
-                for (photo in photos) {
-                    if (used.get() > budget) break
-                    val thumb = Thumb(photo)
-                    val name = key(thumb)
-                    val target = file(name, ImageSize.Thumb)
-                    if (target.exists()) {
-                        used.addAndGet(target.length())
-                        continue
-                    }
-                    warmPermits.acquire()
+                repeat(WARM_UPS_AT_ONCE) {
                     launch {
-                        try {
-                            runCatching { make(thumb, target, permits = null) }
-                            if (target.exists()) {
-                                used.addAndGet(target.length())
-                                // the shapes reach the mosaic in batches, not one rearrangement per photo
-                                val isNew = learnRatio(thumb, name, target, publish = false)
-                                if (isNew && learnt.incrementAndGet() % RATIO_BATCH == 0) ratios.publish()
-                            }
-                        } finally {
-                            warmPermits.release()
+                        while (used.get() <= budget) {
+                            ensureActive()
+                            val photo = photos.getOrNull(next.getAndIncrement()) ?: break
+                            used.addAndGet(warm(photo, learnt))
                         }
                     }
                 }
@@ -195,6 +189,26 @@ class ThumbnailCache(private val dir: File, private val repository: NasRepositor
         } finally {
             if (learnt.get() % RATIO_BATCH != 0) ratios.publish()
         }
+    }
+
+    /* Private: one photo of [warmUp]; returns the bytes its thumbnail takes, 0 when it could not be made. */
+    private suspend fun warm(photo: RemoteEntry, learnt: AtomicInteger): Long {
+        val thumb = Thumb(photo)
+        val name = key(thumb)
+        val target = file(name, ImageSize.Thumb)
+        if (target.exists()) return target.length()
+        try {
+            make(thumb, target, warmPermits)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            // one photo that fails, even for lack of memory, does not stop the others
+            return 0
+        }
+        // the shapes reach the mosaic in batches, not one rearrangement per photo
+        val isNew = learnRatio(thumb, name, target, publish = false)
+        if (isNew && learnt.incrementAndGet() % RATIO_BATCH == 0) ratios.publish()
+        return target.length()
     }
 
     /**
@@ -250,56 +264,50 @@ class ThumbnailCache(private val dir: File, private val repository: NasRepositor
     fun trim() {
         // the reduced 1600 px previews of older versions are no longer used
         File(dir, "previews").deleteRecursively()
-        for (variant in ImageSize.entries) {
-            val files = File(dir, variant.folder).listFiles()?.sortedByDescending { it.lastModified() } ?: continue
-            var total = 0L
-            for (f in files) {
-                total += f.length()
-                if (total > variant.maxBytes) f.delete()
-            }
-        }
+        // originals being read when the app was closed
+        deleteStaleTemps(dir) { it.name.startsWith(SOURCE_PREFIX) || it.name.startsWith(OLD_PDF_PREFIX) }
+        for (variant in ImageSize.entries) trimCache(File(dir, variant.folder), variant.maxBytes)
     }
 
     private fun file(key: String, variant: ImageSize): File = File(File(dir, variant.folder), "$key.jpg")
 
-    /** Downloads the original once and writes the requested copy; a preview also leaves its thumbnail behind. */
+    /* Private: writes the requested copy, reading the original once; a preview also leaves its thumbnail behind. */
     private fun create(thumb: Thumb, wanted: () -> Boolean) {
-        val variants = if (thumb.variant == ImageSize.Thumb) listOf(ImageSize.Thumb) else listOf(thumb.variant, ImageSize.Thumb)
         val name = key(thumb)
-        val missing = variants.filter { !file(name, it).exists() }
-        if (missing.isEmpty()) return
-        dir.mkdirs()
-        val ext = RemotePath.extension(RemotePath.name(thumb.path)).lowercase()
-        if (ext in VIDEO_EXTENSIONS) return createFromVideo(thumb, missing)
-        if (ext in AUDIO_EXTENSIONS || ext == "pdf") {
-            val picture = try {
-                if (ext == "pdf") pdfPage(thumb) else audioCover(thumb)
-            } catch (e: Exception) {
-                null
-            }
-            if (picture == null) {
-                noPicture += name
-                throw IllegalStateException("Nessuna immagine")
-            }
-            return writeBitmap(thumb, missing, picture)
+        val missing = setOf(thumb.variant, ImageSize.Thumb).filter { !file(name, it).exists() }
+        val extension = RemotePath.extension(RemotePath.name(thumb.path)).lowercase()
+        when (extension) {
+            in VIDEO_EXTENSIONS -> writeBitmap(name, missing, videoFrame(thumb))
+            in AUDIO_EXTENSIONS -> writeBitmap(name, missing, audioCover(thumb))
+            PDF_EXTENSION -> writeBitmap(name, missing, pdfPage(thumb, wanted))
+            else -> withOriginal(thumb, wanted) { writePhoto(name, missing, it) }
         }
-        val source = File.createTempFile("src", null, dir)
-        try {
-            download(thumb, source, wanted)
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeFile(source.path, bounds)
-            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw IllegalStateException("Immagine non leggibile")
-            val exif = runCatching { ExifInterface(source.path) }.getOrNull()
-            for (variant in missing) {
-                val target = file(name, variant)
-                val temp = tempFor(target)
+    }
+
+    /* Private: saves the photo in [source] as each copy in [missing]. */
+    private fun writePhoto(name: String, missing: List<ImageSize>, source: File) {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(source.path, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw UnreadableMediaException(UNREADABLE)
+        val exif = runCatching { ExifInterface(source.path) }.getOrNull()
+        for (variant in missing) {
+            writeCopy(file(name, variant)) { temp ->
                 write(source, bounds.outWidth, bounds.outHeight, variant, exif, temp)
                 // a JPEG already lighter than our copy stays as it is: same pixels, fewer bytes, nothing lost
                 if (variant == ImageSize.Preview && bounds.outMimeType == "image/jpeg" && source.length() <= temp.length()) {
                     source.copyTo(temp, overwrite = true)
                 }
-                if (!temp.renameTo(target)) temp.delete()
             }
+        }
+    }
+
+    /* Private: brings the original to the phone for the time of [use]. */
+    private fun <T> withOriginal(thumb: Thumb, wanted: () -> Boolean, use: (File) -> T): T {
+        dir.mkdirs()
+        val source = File.createTempFile(SOURCE_PREFIX, null, dir)
+        try {
+            download(thumb, source, wanted)
+            return use(source)
         } finally {
             source.delete()
         }
@@ -320,82 +328,56 @@ class ThumbnailCache(private val dir: File, private val repository: NasRepositor
         }
     }
 
-    /* A name of its own next to [target]: the same photo may be asked twice at once (on screen and ahead of it). */
-    private fun tempFor(target: File): File {
-        target.parentFile?.mkdirs()
-        return File.createTempFile(target.name, PART_SUFFIX, target.parentFile)
-    }
-
-    /** The cover inside a song (ID3, FLAC, MP4 tags), read straight from the NAS: only the tags travel. */
-    private fun audioCover(thumb: Thumb): Bitmap? {
-        val bytes = repository.fs().openRandom(thumb.share, thumb.path).use { reader ->
-            val retriever = MediaMetadataRetriever()
-            try {
-                retriever.setDataSource(ReaderDataSource(reader))
-                retriever.embeddedPicture
-            } finally {
-                retriever.release()
-            }
-        } ?: return null
+    /* Private: the cover inside a song (ID3, FLAC, MP4 tags), read straight from the NAS: only the tags travel. */
+    private fun audioCover(thumb: Thumb): Bitmap {
+        val bytes = repository.fs().readMedia(thumb.share, thumb.path) { it.embeddedPicture }
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         var sample = 1
         while (bounds.outWidth / (sample * 2) >= THUMB_PX && bounds.outHeight / (sample * 2) >= THUMB_PX) sample *= 2
         return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+            ?: throw UnreadableMediaException(NO_PICTURE)
     }
 
-    /** The first page of a PDF, drawn on white by Android's own renderer; the file is fetched to the cache first. */
-    private fun pdfPage(thumb: Thumb): Bitmap? {
-        if (thumb.size > MAX_PDF_BYTES) return null
-        val source = File.createTempFile("pdf", null, dir)
-        try {
-            source.outputStream().use { out -> repository.fs().download(thumb.share, thumb.path, out) }
-            ParcelFileDescriptor.open(source, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
-                PdfRenderer(fd).use { renderer ->
-                    if (renderer.pageCount == 0) return null
-                    renderer.openPage(0).use { page ->
-                        val scale = CARD_PX.toFloat() / max(page.width, page.height)
-                        val w = (page.width * scale).roundToInt().coerceAtLeast(1)
-                        val h = (page.height * scale).roundToInt().coerceAtLeast(1)
-                        val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                        bitmap.eraseColor(android.graphics.Color.WHITE)
-                        page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                        return bitmap
-                    }
+    /* Private: the first page of a PDF, drawn on white by Android's own renderer; the file comes to the cache first. */
+    private fun pdfPage(thumb: Thumb, wanted: () -> Boolean): Bitmap {
+        if (thumb.size > MAX_PDF_BYTES) throw UnreadableMediaException(NO_PICTURE)
+        return withOriginal(thumb, wanted) { source ->
+            try {
+                ParcelFileDescriptor.open(source, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
+                    PdfRenderer(fd).use { renderer -> renderer.openPage(0).use(::draw) }
                 }
+            } catch (e: Exception) {
+                // broken, empty or locked with a password
+                throw UnreadableMediaException(NO_PICTURE, e)
             }
-        } finally {
-            source.delete()
         }
     }
 
-    /** A frame near the start of the video, read straight from the NAS: only the parts the decoder asks for travel. */
-    private fun createFromVideo(thumb: Thumb, missing: List<ImageSize>) {
-        val frame = repository.fs().openRandom(thumb.share, thumb.path).use { reader ->
-            val retriever = MediaMetadataRetriever()
-            try {
-                retriever.setDataSource(ReaderDataSource(reader))
-                retriever.getFrameAtTime(VIDEO_FRAME_US, MediaMetadataRetriever.OPTION_CLOSEST_SYNC) ?: retriever.frameAtTime
-            } finally {
-                retriever.release()
-            }
-        } ?: throw IllegalStateException("Video non leggibile")
-        writeBitmap(thumb, missing, frame)
+    private fun draw(page: PdfRenderer.Page): Bitmap {
+        val scale = CARD_PX.toFloat() / max(page.width, page.height)
+        val bitmap = Bitmap.createBitmap(scaled(page.width, scale), scaled(page.height, scale), Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(android.graphics.Color.WHITE)
+        page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+        return bitmap
     }
 
-    /** Saves [frame] as each copy in [missing], scaled as each one wants, then frees it. */
-    private fun writeBitmap(thumb: Thumb, missing: List<ImageSize>, frame: Bitmap) {
+    /* Private: a frame near the start of a video, read straight from the NAS: only the parts the decoder asks for. */
+    private fun videoFrame(thumb: Thumb): Bitmap = repository.fs().readMedia(thumb.share, thumb.path) {
+        it.getFrameAtTime(VIDEO_FRAME_US, MediaMetadataRetriever.OPTION_CLOSEST_SYNC) ?: it.frameAtTime
+    }
+
+    /* Private: saves [frame] as each copy in [missing], scaled as each one wants, then frees it. */
+    private fun writeBitmap(name: String, missing: List<ImageSize>, frame: Bitmap) {
         try {
-            val name = key(thumb)
             for (variant in missing) {
                 val scale = scaleFor(variant, frame.width, frame.height)
-                val w = (frame.width * scale).roundToInt().coerceAtLeast(1)
-                val h = (frame.height * scale).roundToInt().coerceAtLeast(1)
-                val bitmap = if (scale < 1f) Bitmap.createScaledBitmap(frame, w, h, true) else frame
-                val target = file(name, variant)
-                val temp = tempFor(target)
-                temp.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, variant.quality, it) }
-                if (!temp.renameTo(target)) temp.delete()
+                val bitmap = if (scale < 1f) {
+                    Bitmap.createScaledBitmap(frame, scaled(frame.width, scale), scaled(frame.height, scale), true)
+                } else {
+                    frame
+                }
+                writeCopy(file(name, variant)) { bitmap.writeJpeg(it, variant.quality) }
                 if (bitmap !== frame) bitmap.recycle()
             }
         } finally {
@@ -411,7 +393,7 @@ class ThumbnailCache(private val dir: File, private val repository: NasRepositor
                 val bitmap = decode(source, width, height, variant, reduce)
                 val upright = rotate(bitmap, exif)
                 try {
-                    target.outputStream().use { upright.compress(Bitmap.CompressFormat.JPEG, variant.quality, it) }
+                    upright.writeJpeg(target, variant.quality)
                 } finally {
                     if (upright !== bitmap) upright.recycle()
                     bitmap.recycle()
@@ -435,9 +417,10 @@ class ThumbnailCache(private val dir: File, private val repository: NasRepositor
             // the gallery scrolls
             if (variant != ImageSize.Preview) inPreferredConfig = Bitmap.Config.RGB_565
         })
-            ?: throw IllegalStateException("Immagine non leggibile")
-        val w = (width * scale).roundToInt().coerceAtLeast(1)
-        val h = (height * scale).roundToInt().coerceAtLeast(1)
+        // at full size the reason may be the memory of the phone, not the photo: that one may be tried again
+            ?: throw if (variant == ImageSize.Preview) IllegalStateException(UNREADABLE) else UnreadableMediaException(UNREADABLE)
+        val w = scaled(width, scale)
+        val h = scaled(height, scale)
         if (decoded.width <= w || decoded.height <= h) return decoded
         return Bitmap.createScaledBitmap(decoded, w, h, true).also { if (it !== decoded) decoded.recycle() }
     }
@@ -447,6 +430,9 @@ class ThumbnailCache(private val dir: File, private val repository: NasRepositor
         ImageSize.Card -> min(1f, CARD_PX.toFloat() / max(width, height))
         ImageSize.Preview -> 1f
     }
+
+    /* Private: a side in pixels after scaling, never zero. */
+    private fun scaled(side: Int, scale: Float): Int = (side * scale).roundToInt().coerceAtLeast(1)
 
     private fun rotate(bitmap: Bitmap, exif: ExifInterface?): Bitmap {
         val matrix = Matrix()
@@ -488,8 +474,6 @@ class ThumbnailCache(private val dir: File, private val repository: NasRepositor
     companion object {
         const val THUMB_PX = 384
         const val CARD_PX = 1600
-        /** For work already limited elsewhere. */
-        private val NO_LIMIT = Semaphore(Int.MAX_VALUE)
         /** New copies made between two trims of the cache. */
         private const val TRIM_EVERY = 25
         val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif")
@@ -515,6 +499,12 @@ class ThumbnailCache(private val dir: File, private val repository: NasRepositor
 
         /* A photo too big for memory is halved up to three times before giving up. */
         private const val MAX_REDUCE = 8
-        private const val PART_SUFFIX = ".part"
+
+        /* Names of the originals brought to the phone while their copies are made; versions up to 1.31.3 had two. */
+        private const val SOURCE_PREFIX = "src"
+        private const val OLD_PDF_PREFIX = "pdf"
+
+        private const val NO_PICTURE = "Nessuna immagine"
+        private const val UNREADABLE = "Immagine non leggibile"
     }
 }

@@ -5,7 +5,7 @@
  * changed; GalleryDates works out the month of a photo from its folders, its name or its date. Walking the NAS and
  * storing the index on the phone are the app's job: this file does no I/O.
  *
- * Version: 1.28.6
+ * Version: 1.31.3
  */
 package io.github.thamichele.smbcommander.core
 
@@ -51,7 +51,7 @@ class GalleryIndex(initial: Collection<RemoteEntry> = emptyList()) {
         val before = byDir[dir].orEmpty()
         val changed = when {
             media.isEmpty() -> (byDir.remove(dir) != null) || emptyChanged
-            before.size == media.size && before.toSet() == media.toSet() -> emptyChanged
+            before == media || before.size == media.size && before.toSet() == media.toSet() -> emptyChanged
             else -> {
                 byDir[dir] = media
                 true
@@ -70,7 +70,7 @@ class GalleryIndex(initial: Collection<RemoteEntry> = emptyList()) {
      */
     @Synchronized
     fun retain(seen: Set<String>, failed: Set<String>): Boolean {
-        val isGone = { dir: String -> dir !in seen && failed.none { dir == it || dir.startsWith("$it/") } }
+        val isGone = { dir: String -> dir !in seen && failed.none { RemotePath.isInside(dir, it) } }
         val gone = byDir.keys.filter(isGone)
         gone.forEach { byDir.remove(it) }
         val changed = emptyDirs.removeAll(isGone) || gone.isNotEmpty()
@@ -86,11 +86,15 @@ class GalleryIndex(initial: Collection<RemoteEntry> = emptyList()) {
      */
     @Synchronized
     fun remove(predicate: (RemoteEntry) -> Boolean) {
-        changes++
+        var changed = false
         for (dir in byDir.keys.toList()) {
-            val left = byDir.getValue(dir).filterNot(predicate)
+            val before = byDir.getValue(dir)
+            val left = before.filterNot(predicate)
+            if (left.size == before.size) continue
+            changed = true
             if (left.isEmpty()) byDir.remove(dir) else byDir[dir] = left
         }
+        if (changed) changes++
     }
 
     /**
@@ -121,7 +125,7 @@ class GalleryIndex(initial: Collection<RemoteEntry> = emptyList()) {
         val left = byDir[from]?.filterNot { it.path == entry.path }
         if (left != null && left.isEmpty()) {
             byDir.remove(from)
-            if (byDir.keys.none { it.startsWith("$from/") }) emptyDirs += from
+            if (byDir.keys.none { it != from && RemotePath.isInside(it, from) }) emptyDirs += from
         } else if (left != null) {
             byDir[from] = left
         }
@@ -164,6 +168,30 @@ class GalleryIndex(initial: Collection<RemoteEntry> = emptyList()) {
     @Synchronized
     fun stored(share: String): List<RemoteEntry> =
         byDir.values.flatten() + emptyDirs.map { RemoteEntry(share, it, true, 0, 0) }
+
+    companion object {
+
+        /**
+         * isInsideAny() - tells whether a path is one of some folders or lies anywhere below one of them
+         * @param path the path, normalized
+         * @param dirs the folders, normalized
+         *
+         * Same answer as asking [RemotePath.isInside] for each folder, but it looks up the folders above [path]
+         * instead: the cost does not grow with [dirs], which may hold thousands of deleted photos.
+         *
+         * Return: true when at least one of [dirs] is [path] or contains it.
+         */
+        fun isInsideAny(path: String, dirs: Set<String>): Boolean {
+            if (dirs.isEmpty()) return false
+            var end = path.length
+            while (end >= 0) {
+                if (path.substring(0, end) in dirs) return true
+                if (end == 0) return false
+                end = path.lastIndexOf('/', end - 1)
+            }
+            return false
+        }
+    }
 }
 
 /**
@@ -187,29 +215,36 @@ object GalleryDates {
      * Return: its year and month, and a key "yyyyMMddHHmmss" to order it inside the month.
      */
     fun of(entry: RemoteEntry): Taken {
-        val parts = entry.path.split('/')
-        val name = parts.last()
-        val fromName = NAME_DATE.find(name)?.let { m ->
-            val g = m.groupValues
-            val key = (g[1] + g[2] + g[3] + g[4].ifEmpty { "00" } + g[5].ifEmpty { "00" } + g[6].ifEmpty { "00" }).toLong()
-            Triple(g[1].toInt(), g[2].toInt(), key)
-        }
-        val fromFolder = folderMonth(parts.dropLast(1))
-        val cal = Calendar.getInstance().apply { timeInMillis = entry.modified }
-        val fileKey = "%04d%02d%02d%02d%02d%02d".format(
-            cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1, cal.get(Calendar.DAY_OF_MONTH),
-            cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE), cal.get(Calendar.SECOND),
-        ).toLong()
-        return when {
-            // the folder says the month; the name, when it agrees, orders the photos inside it
-            fromFolder != null -> Taken(
-                fromFolder.first, fromFolder.second,
-                fromName?.takeIf { it.first == fromFolder.first && it.second == fromFolder.second }?.third ?: fileKey,
-            )
-            fromName != null -> Taken(fromName.first, fromName.second, fromName.third)
-            else -> Taken(cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1, fileKey)
-        }
+        val cut = entry.path.lastIndexOf('/')
+        val fromName = nameDate(entry.path.substring(cut + 1))
+        val fromFolder = if (cut < 0) null else folderMonth(entry.path.substring(0, cut).split('/'))
+        // the file date is worked out only when needed: most photos have theirs in the name
+        if (fromFolder == null) return fromName ?: fileDate(entry.modified)
+        val (year, month) = fromFolder
+        // the folder says the month; the name, when it agrees, orders the photos inside it
+        val exact = fromName?.takeIf { it.year == year && it.month == month } ?: fileDate(entry.modified)
+        return Taken(year, month, exact.sortKey)
     }
+
+    /* Private: the date written in a file name, to the second when it has the time too; null without a date. */
+    private fun nameDate(name: String): Taken? {
+        val numbers = NAME_DATE.find(name)?.groupValues?.drop(1)?.map { it.ifEmpty { "0" }.toInt() } ?: return null
+        return taken(numbers)
+    }
+
+    /* Private: the date of the file on the NAS, in the time zone of the phone. */
+    private fun fileDate(modified: Long): Taken {
+        val cal = Calendar.getInstance().apply { timeInMillis = modified }
+        return taken(
+            listOf(
+                cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1, cal.get(Calendar.DAY_OF_MONTH),
+                cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE), cal.get(Calendar.SECOND),
+            ),
+        )
+    }
+
+    /* Private: from year, month, day, hour, minute and second; each after the year takes two digits of the key. */
+    private fun taken(parts: List<Int>): Taken = Taken(parts[0], parts[1], parts.fold(0L) { key, part -> key * 100 + part })
 
     /**
      * namesMonth() - whether a chain of folders names a month, as "2026/10" or "2019-03-14" do

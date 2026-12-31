@@ -3,7 +3,7 @@
  *
  * Browses the user's folders and uploads the shared files with the usual checks.
  *
- * Version: 1.28.6
+ * Version: 1.31.3
  */
 package io.github.thamichele.smbcommander.share
 
@@ -14,16 +14,22 @@ import androidx.lifecycle.viewModelScope
 import io.github.thamichele.smbcommander.NasChange
 import io.github.thamichele.smbcommander.SmbCommanderApp
 import io.github.thamichele.smbcommander.core.EditSync
+import io.github.thamichele.smbcommander.core.NaturalOrder
 import io.github.thamichele.smbcommander.core.RemoteEntry
 import io.github.thamichele.smbcommander.core.RemotePath
 import io.github.thamichele.smbcommander.data.SavedFolder
 import io.github.thamichele.smbcommander.data.describe
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
+import java.io.InputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -44,6 +50,7 @@ class ShareViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as SmbCommanderApp
     private var uris: List<Uri> = emptyList()
     private var text: String? = null
+    private var saving: Job? = null
 
     private val _state = MutableStateFlow(ShareState())
     val state: StateFlow<ShareState> = _state.asStateFlow()
@@ -78,8 +85,10 @@ class ShareViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val list = app.repository.io { it.list(folder.share, folder.path) }
                     .filter { it.isDirectory && !it.name.startsWith(".") && !it.name.startsWith("@") }
-                    .sortedBy { it.name.lowercase() }
+                    .sortedWith(compareBy(NaturalOrder) { it.name })
                 _state.update { if (it.folder == folder) it.copy(subfolders = list, loading = false) else it }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _state.update { if (it.folder == folder) it.copy(loading = false, error = e.message ?: e.javaClass.simpleName) else it }
             }
@@ -112,43 +121,54 @@ class ShareViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun saveHere(onDone: (String) -> Unit) {
         val folder = _state.value.folder ?: return
-        if (_state.value.progress != null) return
-        viewModelScope.launch {
-            val resolver = getApplication<Application>().contentResolver
+        // the job, not only the progress: a second tap may come before the first file has a name to show
+        if (saving?.isActive == true) return
+        saving = viewModelScope.launch {
             var saved = 0
             try {
                 if (uris.isEmpty() && !text.isNullOrBlank()) {
-                    val bytes = text.orEmpty().toByteArray()
-                    val stamp = SimpleDateFormat("yyyy-MM-dd HH.mm", Locale.ITALY).format(Date())
-                    _state.update { it.copy(progress = "Salvo il testo", fraction = null) }
-                    app.repository.io { fs ->
-                        val target = EditSync.freePath(fs, folder.share, RemotePath.child(folder.path, "Testo condiviso $stamp.txt"))
-                        EditSync.safeUpload(fs, folder.share, target, bytes.size.toLong(), { ByteArrayInputStream(bytes) })
-                    }
+                    saveText(folder, text.orEmpty())
                     saved = 1
                 }
                 for ((i, uri) in uris.withIndex()) {
-                    val (name, size) = resolver.describe(uri)
-                    val label = if (uris.size > 1) "Carico ${i + 1} di ${uris.size}: $name" else "Carico $name"
-                    _state.update { it.copy(progress = label, fraction = null) }
-                    app.repository.io { fs ->
-                        val target = EditSync.freePath(fs, folder.share, RemotePath.child(folder.path, name))
-                        EditSync.safeUpload(fs, folder.share, target, size, {
-                            resolver.openInputStream(uri) ?: error("Impossibile leggere «$name»")
-                        }) { done, total ->
-                            _state.update { it.copy(fraction = if (total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else null) }
-                        }
-                    }
+                    saveFile(folder, uri, if (uris.size > 1) "Carico ${i + 1} di ${uris.size}: " else "Carico ")
                     saved++
                 }
-                app.nasChanged.tryEmit(NasChange(folder.share, folder.path))
-                onDone(
-                    (if (saved == 1) "1 file salvato" else "$saved file salvati") + " in ${folder.name}"
-                )
+                onDone((if (saved == 1) "1 file salvato" else "$saved file salvati") + " in ${folder.name}")
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _state.update {
                     it.copy(progress = null, fraction = null, error = "Salvati $saved file, poi: ${e.message ?: e.javaClass.simpleName}")
                 }
+            } finally {
+                // also after an error: the files saved before it are already there
+                if (saved > 0) app.nasChanged.tryEmit(NasChange(folder.share, folder.path))
+            }
+        }
+    }
+
+    private suspend fun saveText(folder: SavedFolder, text: String) {
+        val bytes = text.toByteArray()
+        val stamp = SimpleDateFormat("yyyy-MM-dd HH.mm", Locale.ITALY).format(Date())
+        _state.update { it.copy(progress = "Salvo il testo", fraction = null) }
+        upload(folder, "Testo condiviso $stamp.txt", bytes.size.toLong()) { ByteArrayInputStream(bytes) }
+    }
+
+    private suspend fun saveFile(folder: SavedFolder, uri: Uri, label: String) {
+        val resolver = getApplication<Application>().contentResolver
+        // asks the other app, which may take its time: not on the main thread
+        val (name, size) = withContext(Dispatchers.IO) { resolver.describe(uri) }
+        _state.update { it.copy(progress = label + name, fraction = null) }
+        upload(folder, name, size) { resolver.openInputStream(uri) ?: error("Impossibile leggere «$name»") }
+    }
+
+    /* A new file in [folder]: next to one with the same name, never over it. */
+    private suspend fun upload(folder: SavedFolder, name: String, size: Long, open: () -> InputStream) {
+        app.repository.io { fs ->
+            val target = EditSync.freePath(fs, folder.share, RemotePath.child(folder.path, name))
+            EditSync.safeUpload(fs, folder.share, target, size, open, replace = false) { done, total ->
+                _state.update { it.copy(fraction = if (total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else null) }
             }
         }
     }

@@ -2,6 +2,7 @@ package io.github.thamichele.smbcommander.core
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -73,5 +74,46 @@ class FileTrashTest {
         val found = ArrayList<String>()
         FolderScan.search(fs, "home", "Foto", "VACANZA") { found += it.path }
         assertEquals(setOf("Foto/2026/vacanza.jpg", "Foto/2025/Vacanza mare"), found.toSet())
+    }
+
+    @Test
+    fun anAnswerLostAfterTheRenameNeverDeletesTheFile() {
+        fs.put("home", "Doc/a.txt", "hello")
+        fs.afterRename = { throw NasException("connection lost") }
+        FileTrash.discard(fs, fs.stat("home", "Doc/a.txt")!!, now = 1000)
+        val item = FileTrash.contents(fs, "home").single()
+        assertEquals("Doc/a.txt", item.original)
+        assertEquals("hello", fs.read("home", item.entry.path))
+    }
+
+    @Test
+    fun aFailedDeletionLeavesNoSlot() {
+        fs.put("home", "Doc/a.txt", "hello")
+        fs.beforeRename = { throw NasException("in use") }
+        assertThrows(NasException::class.java) { FileTrash.discard(fs, fs.stat("home", "Doc/a.txt")!!, now = 1000) }
+        assertEquals(setOf("home/Doc/a.txt"), fs.files.keys)
+    }
+
+    @Test
+    fun purgeAlsoClearsSlotsLeftEmpty() {
+        fs.put("home", "${FileTrash.DIR}/1000/.origine", "Doc/a.txt")
+        assertEquals(1, FileTrash.purge(fs, "home", now = 41L * 24 * 60 * 60 * 1000))
+        assertTrue(fs.files.isEmpty())
+    }
+
+    @Test
+    fun theBinIsRecognisedInAnyCase() {
+        assertTrue(FileTrash.isInside(FileTrash.DIR.uppercase() + "/1000/a.txt"))
+    }
+
+    @Test
+    fun measureStopsInAFolderThatLeadsBackToItself() {
+        val loop = object : NasFileSystem by fs {
+            override fun list(share: String, path: String) =
+                listOf(RemoteEntry(share, RemotePath.child(path, "giro"), isDirectory = true, size = 0, modified = 0))
+        }
+        var skipped = 0
+        FolderScan.measure(loop, "home", "Foto", onUnreadable = { skipped++ })
+        assertEquals(1, skipped)
     }
 }

@@ -2,40 +2,35 @@
  * AspectRatios.kt - the shape of each photo, learnt from its thumbnail and kept on the phone
  *
  * Lets the mosaic of the gallery lay photos out by their real shape without asking the NAS anything. Making the
- * thumbnails is ThumbnailCache's job.
+ * thumbnails is ThumbnailCache's job, keeping the file is KeyedLines'.
  *
- * Version: 1.28.6
+ * Version: 1.31.3
  */
 package io.github.thamichele.smbcommander.data
 
+import io.github.thamichele.smbcommander.core.KeyedLines
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import java.io.File
-import java.util.concurrent.ConcurrentHashMap
+import kotlin.concurrent.thread
 
 /**
  * Width / height of each photo as it is shown (turned upright), learnt from its thumbnail the first time it is made
- * or
- * loaded, and kept in a small file on the phone: the mosaic of the gallery lays photos out by their real shape
- * without asking the NAS anything.
+ * or loaded, and kept in [file] on the phone.
  */
-class AspectRatios(private val file: File) {
+class AspectRatios(file: File) {
 
-    private val ratios = ConcurrentHashMap<String, Float>()
+    private val ratios = KeyedLines(file, encode = Float::toString, decode = { it.toFloatOrNull()?.takeIf(::isShape) })
     private val _version = MutableStateFlow(0)
 
     /** Grows each time a new shape is learnt, so the mosaic can arrange itself again. */
     val version: StateFlow<Int> = _version.asStateFlow()
 
     init {
-        runCatching {
-            file.forEachLine { line ->
-                val tab = line.indexOf('\t')
-                val ratio = line.substring(tab + 1).toFloatOrNull()
-                if (tab > 0 && ratio != null && ratio > 0f) ratios[line.substring(0, tab)] = ratio
-            }
-        }
+        // thousands of lines: read beside the start of the app, not in it
+        thread(name = "aspect-ratios") { ratios.load() }
     }
 
     /**
@@ -56,9 +51,7 @@ class AspectRatios(private val file: File) {
      * Return: nothing; a shape already known is not written again.
      */
     fun put(key: String, ratio: Float, publish: Boolean = true) {
-        if (ratio <= 0f || ratio.isNaN() || ratios.put(key, ratio) != null) return
-        synchronized(this) { runCatching { file.appendText("$key\t$ratio\n") } }
-        if (publish) _version.value++
+        if (isShape(ratio) && ratios.put(key, ratio) && publish) publish()
     }
 
     /**
@@ -66,9 +59,7 @@ class AspectRatios(private val file: File) {
      *
      * Return: nothing.
      */
-    fun publish() {
-        _version.value++
-    }
+    fun publish() = _version.update { it + 1 }
 
     /**
      * clear() - forgets every shape, also on the phone's storage
@@ -77,7 +68,9 @@ class AspectRatios(private val file: File) {
      */
     fun clear() {
         ratios.clear()
-        synchronized(this) { file.delete() }
-        _version.value++
+        publish()
     }
+
+    /* Private: false also for "not a number". */
+    private fun isShape(ratio: Float): Boolean = ratio > 0f
 }

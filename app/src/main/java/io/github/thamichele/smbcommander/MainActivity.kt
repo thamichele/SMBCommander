@@ -2,10 +2,9 @@
  * MainActivity.kt - the single activity of the app: the screens, the app lock and the links opened from outside
  *
  * Hosts AppRoot, covers it while the optional app lock waits for the owner, and turns the intents of the widget and
- * of
- * other apps into screens. Keeps no data of its own: everything lives in AppViewModel and SmbCommanderApp.
+ * of other apps into screens. Keeps no data of its own: everything lives in AppViewModel and SmbCommanderApp.
  *
- * Version: 1.28.6
+ * Version: 1.31.3
  */
 package io.github.thamichele.smbcommander
 
@@ -14,6 +13,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.mutableStateOf
@@ -36,6 +36,7 @@ class MainActivity : FragmentActivity() {
 
     /** With the app lock on: covered until the fingerprint, face or screen lock confirms it is the owner. */
     private val locked = mutableStateOf(false)
+    /* In time since the phone started, 0 before the first stop: a date set back would keep the app unlocked. */
     private var stoppedAt = 0L
     private val extras get() = (application as SmbCommanderApp).extras
 
@@ -63,7 +64,7 @@ class MainActivity : FragmentActivity() {
     override fun onStart() {
         super.onStart()
         // locked at every start, and when back after more than half a minute away
-        if (extras.lock && (stoppedAt == 0L || System.currentTimeMillis() - stoppedAt > RELOCK_MS)) {
+        if (extras.lock && (stoppedAt == 0L || SystemClock.elapsedRealtime() - stoppedAt > RELOCK_MS)) {
             locked.value = true
             askUnlock()
         }
@@ -103,8 +104,8 @@ class MainActivity : FragmentActivity() {
 
     override fun onStop() {
         super.onStop()
-        stoppedAt = System.currentTimeMillis()
-        if (!locked.value && extras.lock) extras.lastUnlocked = stoppedAt
+        stoppedAt = SystemClock.elapsedRealtime()
+        if (!locked.value && extras.lock) extras.lastUnlocked = System.currentTimeMillis()
         // the launcher icon follows the colour chosen in the settings; changed only now that the app is in the
         // background, because some launchers close an app whose launcher entry changes while it is open
         LauncherIcon.sync(this)
