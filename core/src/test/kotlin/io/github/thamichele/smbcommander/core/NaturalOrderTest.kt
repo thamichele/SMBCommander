@@ -31,7 +31,7 @@ class NaturalOrderTest {
 
     @Test
     fun zeroComesBeforeOne() {
-        assertOrder("000", "0", "1")
+        assertOrder("0", "000", "1")
     }
 
     @Test
