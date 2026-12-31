@@ -4,41 +4,38 @@
  * Looks at the thumbnails with Android's face detector and PhotoKinds; nothing leaves the phone. Each photo is looked
  * at once and the outcome is kept in a small file.
  *
- * Version: 1.28.6
+ * Version: 1.31.4
  */
 package io.github.thamichele.smbcommander.data
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.FaceDetector
+import io.github.thamichele.smbcommander.core.KeyedLines
 import io.github.thamichele.smbcommander.core.PhotoKind
 import io.github.thamichele.smbcommander.core.PhotoKinds
 import io.github.thamichele.smbcommander.core.RemoteEntry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.util.concurrent.ConcurrentHashMap
+import kotlin.concurrent.thread
 
 /**
  * Sorts photos into people, screens, text and the rest, looking at their thumbnails on the phone: faces with
- * Android's
- * own face detector, the rest with [PhotoKinds]. Nothing leaves the phone and no model is downloaded. Each photo is
- * looked at once: the outcome is kept in a small file, by the same key as its thumbnail (path, size and date), so an
- * edited photo is looked at again.
+ * Android's own face detector, the rest with [PhotoKinds]. Nothing leaves the phone and no model is downloaded. Each
+ * photo is looked at once: the outcome is kept in a small file, by the same key as its thumbnail (path, size and
+ * date), so an edited photo is looked at again.
  */
-class PhotoSorter(private val file: File, private val thumbnails: ThumbnailCache) {
+class PhotoSorter(file: File, private val thumbnails: ThumbnailCache) {
 
-    private val kinds = ConcurrentHashMap<String, PhotoKind>()
+    private val kinds = KeyedLines(file, encode = PhotoKind::name, decode = { KINDS_BY_NAME[it] })
 
     init {
-        // older rules leave older files behind: they are just not read any more
-        file.parentFile?.listFiles { f -> f.name.startsWith(PREFIX) && f.name != file.name }?.forEach { it.delete() }
-        runCatching {
-            file.forEachLine { line ->
-                val tab = line.indexOf('\t')
-                val kind = PhotoKind.entries.firstOrNull { it.name == line.substring(tab + 1) }
-                if (tab > 0 && kind != null) kinds[line.substring(0, tab)] = kind
-            }
+        // beside the start of the app, not in it
+        thread(name = "photo-kinds") {
+            // older rules leave older files behind: they are just not read any more
+            file.parentFile?.listFiles { f -> f.name.startsWith(PREFIX) && f.name != file.name }?.forEach { it.delete() }
+            kinds.load()
         }
     }
 
@@ -61,11 +58,12 @@ class PhotoSorter(private val file: File, private val thumbnails: ThumbnailCache
      * Return: the kind.
      */
     suspend fun sort(photo: RemoteEntry): PhotoKind {
-        known(photo)?.let { return it }
+        if (photo.isVideo) return PhotoKind.Video
+        val key = thumbnails.key(Thumb(photo))
+        kinds[key]?.let { return it }
         val thumb = thumbnails.background(photo)
         val kind = withContext(Dispatchers.Default) { atBackgroundPriority { look(thumb) } }
-        val key = thumbnails.key(Thumb(photo))
-        if (kinds.put(key, kind) == null) synchronized(this) { runCatching { file.appendText("$key\t${kind.name}\n") } }
+        kinds.put(key, kind)
         return kind
     }
 
@@ -74,10 +72,7 @@ class PhotoSorter(private val file: File, private val thumbnails: ThumbnailCache
      *
      * Return: nothing.
      */
-    fun clear() {
-        kinds.clear()
-        synchronized(this) { file.delete() }
-    }
+    fun clear() = kinds.clear()
 
     private fun look(thumb: File): PhotoKind {
         val decoded = BitmapFactory.decodeFile(thumb.path, BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.RGB_565 })
@@ -107,6 +102,7 @@ class PhotoSorter(private val file: File, private val thumbnails: ThumbnailCache
     companion object {
         private const val PREFIX = "photo-kinds-"
         val FILE_NAME = "$PREFIX${PhotoKinds.VERSION}.txt"
+        private val KINDS_BY_NAME = PhotoKind.entries.associateBy { it.name }
         private const val MAX_FACES = 4
         private const val MIN_CONFIDENCE = 0.45f
         /** Faces smaller than this (eyes closer than 3% of the picture) are background passers-by or false finds. */
