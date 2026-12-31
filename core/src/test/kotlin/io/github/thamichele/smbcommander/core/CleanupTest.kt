@@ -6,6 +6,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.OutputStream
 
 class CleanupTest {
 
@@ -148,5 +149,60 @@ class CleanupTest {
         DeletedPhotos.add(fs, "foto", "Backup", listOf("1 aa", "2 bb"))
         DeletedPhotos.remove(fs, "foto", "Backup", listOf("1 aa"))
         assertEquals(setOf("2 bb"), DeletedPhotos.read(fs, "foto", "Backup"))
+    }
+
+    @Test
+    fun aPhotoThatCannotBeReadIsNotMovedToTheBin() {
+        val nas = FakeNasFileSystem()
+        nas.put("foto", "Backup/2026/10/a.jpg", "a")
+        val photo = nas.stat("foto", "Backup/2026/10/a.jpg")!!
+        val unreadable = object : NasFileSystem by nas {
+            override fun openRead(share: String, path: String) = throw NasException("unreadable")
+            override fun openRandom(share: String, path: String) = throw NasException("unreadable")
+            override fun download(share: String, path: String, out: OutputStream, progress: Progress) =
+                throw NasException("unreadable")
+        }
+        assertThrows(NasException::class.java) { CleanupTrash.discardHashed(unreadable, photo, "Backup") }
+        assertEquals("a", nas.read("foto", "Backup/2026/10/a.jpg"))
+        val done = CleanupTrash.discardHashed(nas, photo, "Backup")
+        assertEquals("a", nas.read("foto", done.inTrash))
+        assertEquals("1 ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb", done.deletedLine)
+    }
+
+    @Test
+    fun removingTheBinSparesAPhotoDiscardedMeanwhile() {
+        val nas = FakeNasFileSystem()
+        val bin = "Backup/${CleanupTrash.DIR}"
+        // the fake has no empty folders: these are the ones an emptied bin leaves behind
+        val folders = mutableSetOf(bin, "$bin/2025", "$bin/2025/01", "$bin/2026", "$bin/2026/10")
+        val late = "$bin/2025/01/late.jpg"
+        val fs = object : NasFileSystem by nas {
+            private fun folder(path: String) = RemoteEntry("foto", path, true, 0, 0)
+
+            override fun stat(share: String, path: String) =
+                nas.stat(share, path) ?: path.takeIf { it in folders }?.let(::folder)
+
+            override fun list(share: String, path: String): List<RemoteEntry> {
+                val inside = nas.list(share, path)
+                val empty = folders.filter { RemotePath.parent(it) == path && inside.none { e -> e.path == it } }
+                // another phone discards a photo once this folder, the last one, has been looked at
+                if (path == "$bin/2026/10") nas.put("foto", late, "late")
+                return inside + empty.map(::folder)
+            }
+
+            override fun delete(share: String, path: String) {
+                folders.removeAll { RemotePath.isInside(it, path) }
+                nas.files.keys.removeAll { RemotePath.isInside(it, "$share/$path") }
+            }
+        }
+        CleanupTrash.removeFolders(fs, "foto", "Backup")
+        assertEquals("late", nas.read("foto", late))
+        assertEquals(setOf(bin), folders)
+        // with nothing left the whole bin goes
+        nas.files.clear()
+        folders += "$bin/2024"
+        CleanupTrash.removeFolders(fs, "foto", "Backup")
+        // the photo that comes back during the walk is only added on "2026/10", which is no longer there
+        assertTrue(folders.isEmpty())
     }
 }
