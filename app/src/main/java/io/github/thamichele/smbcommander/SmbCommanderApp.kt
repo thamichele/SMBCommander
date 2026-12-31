@@ -4,7 +4,7 @@
  * Owns the NAS repository, the caches of thumbnails and video frames, the stores of settings and the transfer queue,
  * and the image loader Coil uses. Screens and workers reach them from here; nothing in it draws or talks to the user.
  *
- * Version: 1.28.6
+ * Version: 1.31.4
  */
 package io.github.thamichele.smbcommander
 
@@ -121,10 +121,11 @@ class SmbCommanderApp : Application(), SingletonImageLoader.Factory {
         photoSorter = PhotoSorter(File(filesDir, PhotoSorter.FILE_NAME), thumbnails)
         shareCache = ShareCache(this)
         Thread {
+            // a cache that cannot be cleaned now is cleaned at the next start: nothing depends on it
             runCatching { thumbnails.trim() }
             runCatching { videoFrames.trim() }
             // copies of an earlier share that nothing deleted (the phone restarted, say)
-            runCatching { shareCache.clean(olderThanMs = 10 * 60_000L) }
+            runCatching { shareCache.clean(olderThanMs = OLD_SHARE_MS) }
         }.start()
     }
 
@@ -152,6 +153,11 @@ class SmbCommanderApp : Application(), SingletonImageLoader.Factory {
             .components { add(ThumbnailCache.Fetcher.Factory(thumbnails)) }
             .crossfade(true)
             .build()
+
+    private companion object {
+        /** Copies of an earlier share older than this are surely not being read any more: ten minutes. */
+        const val OLD_SHARE_MS = 10 * 60_000L
+    }
 }
 
 /** A folder of the NAS whose content just changed. */
@@ -163,10 +169,13 @@ data class NasChange(val share: String, val path: String) {
      * Return: true when the change is inside [folder], or moved or replaced a folder that contains it.
      */
     fun affects(folder: SavedFolder): Boolean {
-        if (share != folder.share) return false
+        if (!share.equals(folder.share, ignoreCase = true)) return false
         val changed = RemotePath.normalize(path)
         val shown = RemotePath.normalize(folder.path)
-        return changed == shown || shown.isEmpty() || changed.isEmpty() ||
-            changed.startsWith("$shown/") || shown.startsWith("$changed/")
+        return isInside(changed, shown) || isInside(shown, changed)
     }
+
+    /* Private: also true for the folder itself. The NAS compares names without regard to case, and so does this. */
+    private fun isInside(path: String, dir: String): Boolean =
+        dir.isEmpty() || path.equals(dir, ignoreCase = true) || path.startsWith("$dir/", ignoreCase = true)
 }
