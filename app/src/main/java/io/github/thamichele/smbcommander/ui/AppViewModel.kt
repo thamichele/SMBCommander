@@ -1,10 +1,11 @@
 /*
  * AppViewModel.kt - state and actions of the file browser and of everything shared by the screens
  *
- * Navigation, folders, file operations, editing, transfers, the bin and the settings. The NAS work itself is done by
- * the core module and by the stores of SmbCommanderApp.
+ * Navigation, folders, file operations, transfers, the bin and the settings. The one door of the screens to the app:
+ * deletions, ZIP archives and the copies opened in other apps are done by NasDeletion, ArchiveBrowser and PhoneCopies,
+ * the NAS work itself by the core module and by the stores of SmbCommanderApp. What the screens show is in AppState.
  *
- * Version: 1.31.3
+ * Version: 1.31.4
  */
 package io.github.thamichele.smbcommander.ui
 
@@ -18,26 +19,20 @@ import io.github.thamichele.smbcommander.NasChange
 import io.github.thamichele.smbcommander.SmbCommanderApp
 import io.github.thamichele.smbcommander.backup.BackupScheduler
 import io.github.thamichele.smbcommander.core.Conflict
-import io.github.thamichele.smbcommander.core.DeletedPhotos
-import io.github.thamichele.smbcommander.core.EditSession
-import io.github.thamichele.smbcommander.core.EditSync
 import io.github.thamichele.smbcommander.core.FileTrash
 import io.github.thamichele.smbcommander.core.FolderScan
 import io.github.thamichele.smbcommander.core.Integrity
 import io.github.thamichele.smbcommander.core.MultiNasFileSystem
+import io.github.thamichele.smbcommander.core.NasFileSystem
 import io.github.thamichele.smbcommander.core.NasServer
 import io.github.thamichele.smbcommander.core.NasShares
-import io.github.thamichele.smbcommander.core.NaturalOrder
-import io.github.thamichele.smbcommander.core.Progress
-import io.github.thamichele.smbcommander.core.RandomReader
 import io.github.thamichele.smbcommander.core.RemoteEntry
 import io.github.thamichele.smbcommander.core.RemotePath
-import io.github.thamichele.smbcommander.core.SyncDecision
 import io.github.thamichele.smbcommander.core.TransferLog
 import io.github.thamichele.smbcommander.core.Transfers
 import io.github.thamichele.smbcommander.core.ZipArchive
 import io.github.thamichele.smbcommander.core.ZipExtract
-import io.github.thamichele.smbcommander.core.unlessGone
+import io.github.thamichele.smbcommander.data.Extras
 import io.github.thamichele.smbcommander.data.FoundNas
 import io.github.thamichele.smbcommander.data.MusicState
 import io.github.thamichele.smbcommander.data.NasFinder
@@ -46,182 +41,29 @@ import io.github.thamichele.smbcommander.data.PhoneUploads
 import io.github.thamichele.smbcommander.data.SavedFolder
 import io.github.thamichele.smbcommander.data.ShareCache
 import io.github.thamichele.smbcommander.data.TransferJob
+import io.github.thamichele.smbcommander.data.TransferWork
 import io.github.thamichele.smbcommander.data.WakeOnLan
 import io.github.thamichele.smbcommander.data.isAudio
 import io.github.thamichele.smbcommander.data.isMedia
 import java.io.ByteArrayInputStream
 import java.io.File
-import java.util.UUID
-import kotlinx.coroutines.CancellationException
+import java.net.UnknownHostException
+import java.util.Collections
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-
-sealed interface Screen {
-    data object Setup : Screen
-    data object Shares : Screen
-    data object Backup : Screen
-    data class Browser(val share: String, val path: String) : Screen
-
-    data object Gallery : Screen
-
-    /** The quick cleanup of the gallery: one photo at a time, swipe to keep or discard. */
-    data object Cleanup : Screen
-
-    /** A ZIP archive on the NAS opened like a folder, at [dir] inside it; back goes up, then to [returnTo]. */
-    data class Archive(val returnTo: Browser, val entry: RemoteEntry, val dir: String) : Screen
-
-    /** The bin of the file browser, every share together; back returns to [returnTo]. */
-    data class Trash(val returnTo: Screen) : Screen
-
-    /** Full-screen photos, swiping through [images] starting at [index]; back returns to [returnTo]. */
-    data class Viewer(val returnTo: Screen, val images: List<RemoteEntry>, val index: Int) : Screen
-}
-
-enum class SortMode { Name, Date, Size }
-
-data class Transfer(val label: String, val done: Long, val total: Long) {
-    val fraction: Float? get() = if (total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else null
-}
-
-/** How one file of a deletion went. */
-data class DeletionStep(val entry: RemoteEntry, val outcome: Outcome, val error: String? = null) {
-    enum class Outcome { Deleted, Skipped, Failed }
-}
-
-/**
- * A deletion of several files, step by step: first the photos of the backup are hashed for the list of deleted ones
- * ([preparing] of [preparingTotal]), then each file is deleted in turn ([current]) and its outcome added to [steps].
- */
-data class Deletion(
-    val total: Int,
-    val preparing: Int? = null,
-    val preparingNote: String = "Calcolo le impronte per l'elenco delle eliminate",
-    val preparingTotal: Int = 0,
-    val current: RemoteEntry? = null,
-    val steps: List<DeletionStep> = emptyList(),
-    val stopping: Boolean = false,
-    val finished: Boolean = false,
-    val error: String? = null,
-) {
-    val left: Int get() = total - steps.size
-    val deleted: List<RemoteEntry> get() = steps.filter { it.outcome == DeletionStep.Outcome.Deleted }.map { it.entry }
-    val skipped: List<RemoteEntry> get() = steps.filter { it.outcome == DeletionStep.Outcome.Skipped }.map { it.entry }
-    val failed: List<DeletionStep> get() = steps.filter { it.outcome == DeletionStep.Outcome.Failed }
-
-    /**
-     * message() - the outcome of a deletion of a single file, for a short message
-     * @param done the text when the file was deleted
-     *
-     * Return: [done], or why the file was skipped or not deleted; without steps the error, or [done].
-     */
-    fun message(done: String): String = steps.firstOrNull()?.let {
-        when (it.outcome) {
-            DeletionStep.Outcome.Deleted -> done
-            DeletionStep.Outcome.Skipped -> "«${it.entry.name}» non era più sul NAS: saltato"
-            DeletionStep.Outcome.Failed -> it.error ?: "«${it.entry.name}» non eliminato"
-        }
-    } ?: error ?: done
-}
-
-/** A file changed on the phone that cannot simply be uploaded. */
-data class SyncPrompt(val session: EditSession, val remoteMissing: Boolean)
-
-data class BrowserState(
-    val entries: List<RemoteEntry> = emptyList(),
-    val loading: Boolean = false,
-    val error: String? = null,
-    val sort: SortMode = SortMode.Name,
-    val query: String = "",
-    val searching: Boolean = false,
-    val showHidden: Boolean = false,
-    val grid: Boolean = false,
-    /** Search also in the subfolders: the results come from [deepResults], not from [entries]. */
-    val deep: Boolean = false,
-    val deepResults: List<RemoteEntry> = emptyList(),
-    /** The search in the subfolders is still walking; [deepFolder] is the folder it is reading. */
-    val deepBusy: Boolean = false,
-    val deepFolder: String = "",
-) {
-    /** True while the list shows matches from every level under the folder. */
-    val showingDeep: Boolean get() = searching && deep && query.isNotBlank()
-
-    /** What the list shows: hidden and system entries filtered out, search applied, folders first. Worked out once. */
-    val visible: List<RemoteEntry> by lazy {
-        if (showingDeep) return@lazy deepResults
-        val needle = query.trim()
-        val filtered = entries.filter { e ->
-            (showHidden || !(e.name.startsWith(".") || e.name.startsWith("@"))) &&
-                (needle.isEmpty() || e.name.contains(needle, ignoreCase = true))
-        }
-        val order = when (sort) {
-            SortMode.Name -> compareBy<RemoteEntry, String>(NaturalOrder) { it.name }
-            SortMode.Date -> compareByDescending { it.modified }
-            SortMode.Size -> compareByDescending<RemoteEntry> { it.size }.thenBy(NaturalOrder) { it.name }
-        }
-        filtered.sortedWith(compareByDescending<RemoteEntry> { it.isDirectory }.then(order))
-    }
-}
-
-/** Entries waiting for "Incolla qui" in another folder. */
-data class Clipboard(val entries: List<RemoteEntry>, val move: Boolean)
-
-/** The optional functions as the settings show them. */
-data class ExtrasState(
-    val lock: Boolean,
-    val wakeOnLan: Boolean,
-    val wakeMac: String,
-    val followNas: Boolean,
-    /** A video opened from a list starts by itself. */
-    val autoplayVideo: Boolean,
-    /** Each folder of File shows in small the NAS it is on and the user. */
-    val showNasOnFolders: Boolean = false,
-)
-
-/** The folder of a ZIP archive being shown. */
-data class ArchiveState(
-    val items: List<ZipArchive.Entry> = emptyList(),
-    val loading: Boolean = false,
-    val error: String? = null,
-)
-
-/** The bin of the file browser as the screen shows it. */
-data class TrashState(
-    val items: List<FileTrash.Item> = emptyList(),
-    val loading: Boolean = true,
-    val working: Boolean = false,
-    val error: String? = null,
-)
-
-/** Some of the elements about to go into a folder are already there: [go] runs with the user's choice. */
-data class ConflictAsk(val names: List<String>, val total: Int, val go: (Conflict) -> Unit)
-
-sealed interface UiEvent {
-    data class Message(val text: String) : UiEvent
-    /** A message with a button, such as "Annulla" after moving something to the bin. */
-    data class MessageWithAction(val text: String, val action: String, val onAction: () -> Unit) : UiEvent
-    data class OpenFile(val file: File, val name: String, val edit: Boolean) : UiEvent
-    /** Temporary copies ready for the system's share sheet. */
-    data class Share(val files: List<File>) : UiEvent
-}
 
 class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private val app = application as SmbCommanderApp
     private val repo = app.repository
-    private val sessions = app.editSessions
 
     private val _screen = MutableStateFlow<Screen>(if (repo.isConfigured) Screen.Shares else Screen.Setup)
     val screen: StateFlow<Screen> = _screen.asStateFlow()
@@ -242,11 +84,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     )
     val browser: StateFlow<BrowserState> = _browser.asStateFlow()
 
-    private val _transfer = MutableStateFlow<Transfer?>(null)
-    val transfer: StateFlow<Transfer?> = _transfer.asStateFlow()
+    /* What the parts of this class share: coroutines, messages and the progress bar. */
+    private val tasks = ScreenTasks(viewModelScope)
+    private val deletions = NasDeletion(app, tasks)
+    private val zip = ArchiveBrowser(app, tasks)
+    private val copies = PhoneCopies(app, tasks, onUploaded = ::refreshIfShown)
 
-    private val _syncPrompt = MutableStateFlow<SyncPrompt?>(null)
-    val syncPrompt: StateFlow<SyncPrompt?> = _syncPrompt.asStateFlow()
+    val transfer: StateFlow<Transfer?> = tasks.transfer
+
+    val syncPrompt: StateFlow<SyncPrompt?> = copies.prompt
 
     private val _connecting = MutableStateFlow(false)
     val connecting: StateFlow<Boolean> = _connecting.asStateFlow()
@@ -260,25 +106,39 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     val transfers: StateFlow<List<TransferJob>> = app.transfers.jobs
 
-    private val events = Channel<UiEvent>(Channel.BUFFERED)
-    val uiEvents = events.receiveAsFlow()
+    val uiEvents = tasks.events
 
-    /** Listings already seen: going back shows them at once while a fresh copy loads. */
-    private val listingCache = HashMap<String, List<RemoteEntry>>()
+    /*
+     * Listings already seen: going back shows them at once while a fresh copy loads. Only the folders seen last are
+     * kept: a listing can hold thousands of files.
+     */
+    private val listingCache = object : LinkedHashMap<String, List<RemoteEntry>>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<RemoteEntry>>) = size > LISTINGS_MAX
+    }
     private var listJob: Job? = null
-    private val syncMutex = Mutex()
 
     init {
         viewModelScope.launch {
             app.transfers.finished.collect { job ->
-                // a copy or move changes other folders too: forget them all
-                listingCache.clear()
-                app.nasChanged.tryEmit(null)
+                // a failed transfer can run again, and end again
+                val touched = if (job.state == TransferJob.State.Failed) touchedBy[job.id] else touchedBy.remove(job.id)
+                announceChange(touched ?: setOf(null))
+                forgetOtherListings()
                 refresh()
                 if (job.state == TransferJob.State.Failed) message("${job.label}: ${job.error}")
                 else if (job.state == TransferJob.State.Done && job.note != null) message("${job.label}: ${job.note}")
             }
         }
+    }
+
+    /**
+     * onCleared() - the screens are gone for good: closes the open archive and tells the gallery what changed
+     *
+     * Return: nothing.
+     */
+    override fun onCleared() {
+        zip.close()
+        sendChanges()
     }
 
     /**
@@ -316,19 +176,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * Context: launches a coroutine; the outcome arrives as a message and a new screen.
      * Return: the job of the connection.
      */
-    fun connect(server: NasServer) = viewModelScope.launch {
+    fun connect(server: NasServer) = tasks.launch {
         _connecting.value = true
         try {
-            val saved = if (server.password.isEmpty()) repo.server() else null
-            repo.connect(
-                if (saved != null && saved.host == server.host && saved.username == server.username) {
-                    server.copy(password = saved.password)
-                } else server
-            )
+            // the saved password is decrypted, so off the main thread
+            val saved = if (server.password.isEmpty()) withContext(Dispatchers.IO) { repo.server() } else null
+            val sameLogin = saved != null && saved.host == server.host && saved.username == server.username
+            repo.connect(if (saved != null && sameLogin) server.copy(password = saved.password) else server)
             listingCache.clear()
             _screen.value = Screen.Shares
-        } catch (e: Exception) {
-            message(e.readable())
         } finally {
             _connecting.value = false
         }
@@ -346,6 +202,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         // nothing keeps reading or writing the NAS just forgotten: the song playing and the transfers stop
         app.music.stop()
         app.transfers.cancelAll()
+        listJob?.cancel()
+        deepJob?.cancel()
+        otherNasJob?.cancel()
         _clipboard.value = null
         repo.forget()
         app.folders.clear()
@@ -354,15 +213,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         app.backupLedger.clear()
         BackupScheduler.apply(app, app.backupSettings.load())
         // nothing of the old NAS stays on the phone: copies opened for editing, thumbnails and previews
-        sessions.all().forEach(sessions::remove)
-        val cache = getApplication<Application>().cacheDir
+        app.editSessions.all().forEach(app.editSessions::remove)
+        val cache = app.cacheDir
         viewModelScope.launch(Dispatchers.IO) {
-            File(cache, "edit").deleteRecursively()
+            File(cache, PhoneCopies.EDIT_DIR).deleteRecursively()
             // copies written by other apps through the file picker that never reached the NAS
             File(cache, "documents").deleteRecursively()
             app.shareCache.cleanAll()
             File(cache, "images").deleteRecursively()
-            File(getApplication<Application>().filesDir, "gallery").deleteRecursively()
+            File(app.filesDir, "gallery").deleteRecursively()
             app.thumbnails.ratios.clear()
             app.photoSorter.clear()
         }
@@ -442,15 +301,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * Context: launches a coroutine; the list arrives in [suggestions].
      * Return: the job of the listing.
      */
-    fun loadSuggestions(nasId: String? = null) = viewModelScope.launch {
+    fun loadSuggestions(nasId: String? = null): Job {
+        // the answer of the NAS chosen before must not replace the list of the one chosen now
+        suggestionsJob?.cancel()
         _suggestions.value = emptyList()
-        _suggestions.value = runCatching {
-            repo.io { fs ->
+        // a NAS that does not answer only leaves the shortcuts out: the name can still be typed
+        return tasks.launch(onError = {}) {
+            _suggestions.value = repo.io { fs ->
                 if (nasId == null) fs.listShares()
                 else fs.list(NasShares.root(nasId), "").map { NasShares.localOf(it.share) }
             }
-        }.getOrDefault(emptyList())
+        }.also { suggestionsJob = it }
     }
+
+    private var suggestionsJob: Job? = null
 
     /**
      * addFolder() - adds a folder typed by the user after checking it really opens
@@ -464,7 +328,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun addFolder(input: String, nasId: String? = null, onAdded: () -> Unit) {
         val typed = SavedFolder.parse(input) ?: return message("Scrivi il nome di una cartella condivisa")
         val folder = if (nasId == null) typed else typed.copy(share = NasShares.of(nasId, typed.share))
-        viewModelScope.launch {
+        tasks.launch(onError = { message("Non riesco ad aprire «${folder.shown}»: ${it.readable()}") }) {
             _checkingFolder.value = true
             try {
                 val entry = repo.io { fs ->
@@ -475,8 +339,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 _folders.value = app.folders.add(folder)
                 onAdded()
                 message("«${folder.name}» aggiunta alle tue cartelle")
-            } catch (e: Exception) {
-                message("Non riesco ad aprire «${folder.shown}»: ${e.readable()}")
             } finally {
                 _checkingFolder.value = false
             }
@@ -498,9 +360,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     // --- the other NAS ----------------------------------------------------------------------------------------------
 
-    private val _otherNas = MutableStateFlow(repo.otherNas())
+    private val _otherNas = MutableStateFlow<List<OtherNas>>(emptyList())
     /** The NAS added next to the main one; each shows as one more folder in File. */
     val otherNas: StateFlow<List<OtherNas>> = _otherNas.asStateFlow()
+    private var otherNasJob: Job? = null
+
+    init {
+        loadOtherNas()
+    }
+
+    /* Private: reads the list off the main thread, because it decrypts a password for each NAS. */
+    private fun loadOtherNas() {
+        otherNasJob?.cancel()
+        otherNasJob = tasks.launch { _otherNas.value = withContext(Dispatchers.IO) { repo.otherNas() } }
+    }
 
     private val _savingNas = MutableStateFlow(false)
     val savingNas: StateFlow<Boolean> = _savingNas.asStateFlow()
@@ -518,18 +391,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun saveOtherNas(id: String?, name: String, server: NasServer, onSaved: () -> Unit) {
         if (_savingNas.value) return
-        viewModelScope.launch {
+        tasks.launch(onError = { message("Non riesco a collegarmi: ${it.readable()}") }) {
             _savingNas.value = true
             try {
                 val nas = repo.saveOther(id, name.trim().ifEmpty { server.host }, server)
                 if (id == null) _folders.value = app.folders.add(SavedFolder(NasShares.root(nas.id), ""))
                 // a new name shows on the screens that collect this list
-                _otherNas.value = repo.otherNas()
+                loadOtherNas()
                 listingCache.clear()
                 onSaved()
                 message(if (id == null) "«${nas.name}» aggiunto alle tue cartelle" else "«${nas.name}» salvato")
-            } catch (e: Exception) {
-                message("Non riesco a collegarmi: ${e.readable()}")
             } finally {
                 _savingNas.value = false
             }
@@ -546,7 +417,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun removeOtherNas(nas: OtherNas) {
         repo.removeOther(nas.id)
-        _otherNas.value = repo.otherNas()
+        _otherNas.update { list -> list.filterNot { it.id == nas.id } }
+        loadOtherNas()
         _folders.value = app.folders.removeNas(nas.id)
         listingCache.clear()
         _clipboard.update { clip -> clip?.takeIf { c -> c.entries.none { NasShares.nasOf(it.share) == nas.id } } }
@@ -639,7 +511,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun navigate(share: String, path: String) {
         _selected.value = emptySet()
         _screen.value = Screen.Browser(share, RemotePath.normalize(path))
-        _browser.update { it.copy(query = "", searching = false) }
+        // closes the search too: one of the subfolders would go on reading the NAS for nobody
+        setSearching(false)
         refresh()
     }
 
@@ -709,12 +582,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
             is Screen.Archive -> {
                 if (s.dir.isEmpty()) {
-                    closeArchive()
+                    zip.close()
                     _screen.value = s.returnTo
                     refresh()
                 } else {
-                    _screen.value = s.copy(dir = RemotePath.parent(s.dir))
-                    showArchiveDir()
+                    showArchiveFolder(s, RemotePath.parent(s.dir))
                 }
                 return true
             }
@@ -741,20 +613,35 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun refresh() {
         val s = _screen.value as? Screen.Browser ?: return
-        val key = "${s.share}/${s.path}"
+        val key = listingKey(s)
         listJob?.cancel()
         _browser.update { it.copy(entries = listingCache[key] ?: emptyList(), loading = true, error = null) }
-        listJob = viewModelScope.launch {
-            try {
-                val list = repo.io { it.list(s.share, s.path) }
-                listingCache[key] = list
-                if (_screen.value == s) _browser.update { it.copy(entries = list, loading = false) }
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
-                if (_screen.value == s) _browser.update { it.copy(loading = false, error = e.readable()) }
-                followIfMoved(e)
-            }
+        val onError = { e: Exception ->
+            if (_screen.value == s) _browser.update { it.copy(loading = false, error = e.readable()) }
+            followIfMoved(e)
         }
+        listJob = tasks.launch(onError) {
+            val list = repo.io { it.list(s.share, s.path) }
+            listingCache[key] = list
+            if (_screen.value == s) _browser.update { it.copy(entries = list, loading = false) }
+        }
+    }
+
+    private fun listingKey(folder: Screen.Browser) = "${folder.share}/${folder.path}"
+
+    /*
+     * Private: a copy or move changes other folders too, so what is remembered of them is forgotten. The folder being
+     * browsed stays on screen until its new listing arrives.
+     */
+    private fun forgetOtherListings() {
+        val shown = (_screen.value as? Screen.Browser)?.let(::listingKey)
+        listingCache.keys.retainAll { it == shown }
+    }
+
+    /* Private: reads the folder on screen again when it is the one that just changed. */
+    private fun refreshIfShown(share: String, dir: String) {
+        val s = _screen.value
+        if (s is Screen.Browser && s.share == share && s.path == dir) refresh()
     }
 
     /**
@@ -820,37 +707,39 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         val hidden = _browser.value.showHidden
         _browser.update { it.copy(deepResults = emptyList(), deepBusy = true, deepFolder = "") }
-        deepJob = viewModelScope.launch {
-            delay(350) // typing: wait for a pause before walking the NAS
-            val found = java.util.Collections.synchronizedList(ArrayList<RemoteEntry>())
-            var folder = ""
+        deepJob = tasks.launch(onError = { e ->
+            _browser.update { it.copy(deepBusy = false) }
+            message(e.readable())
+        }) {
+            delay(TYPING_PAUSE_MS)
+            val found = Collections.synchronizedList(ArrayList<RemoteEntry>())
+            val folder = MutableStateFlow("")
+            fun showFound(busy: Boolean) {
+                val snapshot = synchronized(found) { found.toList() }
+                _browser.update { it.copy(deepResults = snapshot, deepFolder = folder.value, deepBusy = busy) }
+            }
             val publisher = launch {
                 while (true) {
-                    delay(250)
-                    val snapshot = synchronized(found) { found.toList() }
-                    _browser.update { if (it.query.trim() == query) it.copy(deepResults = snapshot, deepFolder = folder) else it }
+                    delay(SEARCH_SHOW_EVERY_MS)
+                    showFound(busy = true)
                 }
             }
             try {
                 withContext(Dispatchers.IO) {
-                    val fs = repo.fs()
                     FolderScan.search(
-                        fs, s.share, s.path, query,
+                        repo.fs(), s.share, s.path, query,
                         includeHidden = hidden,
                         stopped = { !isActive },
-                        onFolder = { folder = it },
+                        onFolder = { folder.value = it },
                     ) { found += it }
                 }
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
-                message(e.readable())
             } finally {
                 publisher.cancel()
-                val snapshot = synchronized(found) { found.toList() }
-                _browser.update { if (it.query.trim() == query) it.copy(deepResults = snapshot, deepBusy = false) else it }
             }
+            showFound(busy = false)
         }
     }
+
     /**
      * toggleHidden() - shows or hides the hidden files, and saves the choice
      *
@@ -1023,14 +912,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val s = _screen.value as? Screen.Browser ?: return
         val clip = _clipboard.value ?: return
         if (refusedAtNasRoot()) return
-        val destination = if (s.path.isEmpty()) NasShares.shownName(s.share) else RemotePath.name(s.path)
+        val destination = SavedFolder(s.share, s.path).name
         // what is already in this very folder is not a clash: a copy there is always a new copy, a move does nothing
         val here = { e: RemoteEntry -> e.share == s.share && RemotePath.parent(e.path) == RemotePath.normalize(s.path) }
+        val target = NasChange(s.share, s.path)
         askIfTaken(clip.entries.filterNot(here).map { it.name }) { conflict ->
             for (entry in clip.entries) {
                 val label = (if (clip.move) "Sposta" else "Copia") + " «${entry.name}» in $destination"
                 val log = TransferLog()
-                app.transfers.enqueue(label) { fs, progress ->
+                val touched = setOfNotNull(target, NasChange(entry.share, RemotePath.parent(entry.path)).takeIf { clip.move })
+                enqueue(label, touched) { fs, progress ->
                     val listener = Transfers.Listener { name, done, total -> progress(name, done, total) }
                     if (clip.move) Transfers.move(fs, entry, s.share, s.path, listener, conflict, log)
                     else Transfers.copy(fs, entry, s.share, s.path, listener, conflict, log)
@@ -1043,6 +934,36 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
             _clipboard.value = null
         }
+    }
+
+    /* The folders each transfer changes, by its id: once it ends the gallery looks again only if it shows them. */
+    private val touchedBy = HashMap<Long, Set<NasChange>>()
+
+    private fun enqueue(label: String, touched: Set<NasChange>, work: TransferWork) {
+        touchedBy[app.transfers.enqueue(label, work)] = touched
+    }
+
+    /* Changes not announced yet; null stands for "anywhere on the NAS". */
+    private val changes = LinkedHashSet<NasChange?>()
+    private var announceJob: Job? = null
+
+    /*
+     * Private: tells the gallery which folders changed, once nothing has changed for a moment: each announcement can
+     * make it walk the whole backup folder, and pasting fifty files ends fifty transfers.
+     */
+    private fun announceChange(places: Set<NasChange?>) {
+        changes += places
+        announceJob?.cancel()
+        announceJob = viewModelScope.launch {
+            delay(ANNOUNCE_AFTER_MS)
+            sendChanges()
+        }
+    }
+
+    private fun sendChanges() {
+        if (null in changes || changes.size > ANNOUNCE_MAX) app.nasChanged.tryEmit(null)
+        else changes.forEach { app.nasChanged.tryEmit(it) }
+        changes.clear()
     }
 
     /**
@@ -1081,7 +1002,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      *
      * Return: nothing.
      */
-    fun clearTransfers() = app.transfers.clearFinished()
+    fun clearTransfers() {
+        app.transfers.clearFinished()
+        touchedBy.keys.retainAll(transfers.value.mapTo(HashSet()) { it.id })
+    }
 
     /**
      * deleteSelected() - deletes the selected files and folders, into the bin of the share
@@ -1106,22 +1030,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val s = _screen.value as? Screen.Browser ?: return
         if (refusedAtNasRoot()) return
         viewModelScope.launch {
-            try {
+            // with more than one file the deletion window shows what went wrong
+            tasks.attempt(onError = { if (entries.size == 1) message(it.readable()) }) {
                 // the bin itself, and shares as a whole, are deleted for good
                 val toTrash = entries.none { it.path.isEmpty() || FileTrash.isInside(it.path) }
-                val result = deleteFromNas(entries, toTrash)
-                val trashed = lastTrashed
-                if (toTrash && trashed.isNotEmpty()) {
+                val result = deletions.run(entries, toTrash, ::dropDeleted)
+                val trashed = result.trashed
+                if (trashed.isNotEmpty()) {
                     val text = if (trashed.size == 1) "«${trashed[0].entry.name}» spostato nel cestino" else "${trashed.size} elementi spostati nel cestino"
-                    events.trySend(UiEvent.MessageWithAction(text, "Annulla") { restoreFromTrash(trashed) })
+                    tasks.send(UiEvent.MessageWithAction(text, "Annulla") { restoreFromTrash(trashed) })
                 } else if (entries.size == 1) {
-                    message(result.message("«${entries[0].name}» eliminato"))
+                    message(result.deletion.message("«${entries[0].name}» eliminato"))
                 }
-            } catch (e: Exception) {
-                // with more than one file the deletion window shows what went wrong
-                if (entries.size == 1) message(e.readable())
             }
-            app.nasChanged.tryEmit(NasChange(s.share, s.path))
+            announceChange(setOf(NasChange(s.share, s.path)))
             refresh()
         }
     }
@@ -1136,132 +1058,27 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * Context: launches a coroutine; the progress shows in [deletion].
      * Return: the job of the deletion.
      */
-    fun deletePhotos(photos: List<RemoteEntry>) = viewModelScope.launch {
-        try {
-            val result = deleteFromNas(photos)
-            if (photos.size == 1) message(result.message("Foto eliminata dal NAS"))
-        } catch (e: Exception) {
-            if (e is CancellationException) throw e
-            if (photos.size == 1) message(e.readable())
-        }
+    fun deletePhotos(photos: List<RemoteEntry>) = tasks.launch(onError = { if (photos.size == 1) message(it.readable()) }) {
+        val result = deletions.run(photos, toTrash = false, ::dropDeleted)
+        if (photos.size == 1) message(result.deletion.message("Foto eliminata dal NAS"))
     }
 
-    private val deletions = DeletionProgress()
-
     /** A deletion of several files under way, or just finished: shown file by file in a window of its own. */
-    val deletion: StateFlow<Deletion?> = deletions.state
+    val deletion: StateFlow<Deletion?> = deletions.progress.state
 
     /**
      * stopDeletion() - stops the deletion after the file being deleted now; the others stay where they are
      *
      * Return: nothing.
      */
-    fun stopDeletion() = deletions.stop()
+    fun stopDeletion() = deletions.progress.stop()
 
     /**
      * closeDeletion() - closes the window of the deletion once it has finished
      *
      * Return: nothing.
      */
-    fun closeDeletion() = deletions.close()
-
-    /** What the last deletion of the browser moved to the bin, for its "Annulla". */
-    private var lastTrashed: List<FileTrash.Item> = emptyList()
-
-    /*
-     * Deletes [entries] from the NAS one by one; with more than one, each step is shown by [deletion]. One that is no
-     * longer there (deleted or moved from another device in the meantime) is skipped, and one that fails does not stop
-     * the others. Those of the backup folder are written to its list of deleted photos first, and taken off it again
-     * if they were skipped or not deleted: a photo moved elsewhere must not stay remembered as deleted.
-     */
-    private suspend fun deleteFromNas(entries: List<RemoteEntry>, toTrash: Boolean = false): Deletion {
-        lastTrashed = emptyList()
-        val trashed = ArrayList<FileTrash.Item>()
-        val many = entries.size > 1
-        deletions.start()
-        var state = Deletion(total = entries.size, preparing = 0)
-        fun publish(next: Deletion) {
-            state = next
-            if (many) deletions.show(next)
-        }
-        publish(state)
-        val remembered = try {
-            rememberDeletedBackupPhotos(entries) { done, total -> publish(state.copy(preparing = done, preparingTotal = total)) }
-        } catch (e: Exception) {
-            publish(state.copy(preparing = null, finished = true, error = e.readable()))
-            throw e
-        }
-        publish(state.copy(preparing = null))
-        try {
-            for (entry in entries) {
-                if (deletions.isStopRequested) break
-                publish(state.copy(current = entry))
-                val outcome = DeletionProgress.step(entry) {
-                    val done = repo.io { fs ->
-                        fs.unlessGone(entry.share, entry.path) {
-                            if (toTrash) trashed.add(FileTrash.discard(fs, entry)) else fs.delete(entry.share, entry.path)
-                        }
-                    }
-                    done != null
-                }
-                publish(state.copy(steps = state.steps + outcome))
-            }
-        } finally {
-            publish(state.copy(current = null, finished = true))
-            lastTrashed = trashed
-            val deleted = state.deleted.toSet()
-            // two identical photos share a line: it stays while one of them was deleted
-            val stillDeleted = deleted.mapNotNull { remembered[it] }.toSet()
-            val forget = remembered.filterKeys { it !in deleted }.values.filter { it !in stillDeleted }
-            if (forget.isNotEmpty()) withContext(NonCancellable) { forgetDeletedBackupPhotos(forget) }
-            val gone = state.deleted + state.skipped
-            if (gone.isNotEmpty()) {
-                app.deletedPhotos.emit(gone) // the gallery may show them too
-                dropDeleted(gone)
-            }
-        }
-        return state
-    }
-
-    /**
-     * Photos and videos of the backup folder about to be deleted, wherever the deletion starts (gallery, viewer or
-     * file list): their size and hash go to the folder's list of deleted photos, so the backup never uploads them again.
-     */
-    private suspend fun rememberDeletedBackupPhotos(entries: List<RemoteEntry>, progress: (done: Int, total: Int) -> Unit): Map<RemoteEntry, String> {
-        val destination = app.backupSettings.load().destination ?: return emptyMap()
-        val inBackup = entries.filter { !it.isDirectory && it.isMedia && it.share == destination.share && isInside(it.path, destination.path) }
-        if (inBackup.isEmpty()) return emptyMap()
-        try {
-            val known = repo.io { DeletedPhotos.read(it, destination.share, destination.path) }
-            val lines = LinkedHashMap<RemoteEntry, String>()
-            for ((i, photo) in inBackup.withIndex()) {
-                progress(i, inBackup.size)
-                // a photo already gone from the NAS is skipped here and by the deletion
-                val hash = repo.io { fs -> fs.unlessGone(photo.share, photo.path) { Integrity.remoteSha256(fs, photo.share, photo.path) } }
-                if (hash != null) lines[photo] = DeletedPhotos.entry(photo.size, hash)
-            }
-            repo.io { DeletedPhotos.add(it, destination.share, destination.path, lines.values) }
-            // lines that were already on the list (an earlier copy of the same photo) are never taken off it again
-            return lines.filterValues { it !in known }
-        } finally {
-            progress(inBackup.size, inBackup.size)
-        }
-    }
-
-    /** Takes lines written by [rememberDeletedBackupPhotos] off the list again, for photos that were not deleted. */
-    private suspend fun forgetDeletedBackupPhotos(lines: Collection<String>) {
-        val destination = app.backupSettings.load().destination ?: return
-        try {
-            repo.io { DeletedPhotos.remove(it, destination.share, destination.path, lines) }
-        } catch (e: Exception) {
-            message("Elenco delle foto eliminate non aggiornato: ${e.readable()}")
-        }
-    }
-
-    private fun isInside(path: String, folder: String): Boolean {
-        val dir = RemotePath.normalize(folder)
-        return dir.isEmpty() || RemotePath.normalize(path).startsWith("$dir/")
-    }
+    fun closeDeletion() = deletions.progress.close()
 
     private val _deleteWithoutConfirm = MutableStateFlow(app.galleryPrefs.deleteWithoutConfirm)
     /** Swiping a photo away in the gallery list deletes it at once, without asking. */
@@ -1299,8 +1116,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun upload(uris: List<Uri>) {
         if (uris.isEmpty()) return
-        viewModelScope.launch {
-            val resolver = getApplication<Application>().contentResolver
+        tasks.launch {
+            val resolver = app.contentResolver
             val items = withContext(Dispatchers.IO) { uris.map { PhoneUploads.file(resolver, it) } }
             queueUpload(items, if (items.size == 1) "Carica «${items[0].name}»" else "Carica ${items.size} file")
         }
@@ -1314,14 +1131,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun uploadFolder(tree: Uri?) {
         tree ?: return
-        viewModelScope.launch {
-            val resolver = getApplication<Application>().contentResolver
-            val item = try {
-                withContext(Dispatchers.IO) { PhoneUploads.folder(resolver, tree) }
-            } catch (e: Exception) {
-                message("Impossibile leggere la cartella scelta")
-                return@launch
-            }
+        tasks.launch(onError = { message("Impossibile leggere la cartella scelta") }) {
+            val item = withContext(Dispatchers.IO) { PhoneUploads.folder(app.contentResolver, tree) }
             queueUpload(listOf(item), "Carica la cartella «${item.name}»")
         }
     }
@@ -1329,11 +1140,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private fun queueUpload(items: List<PhoneUploads.Item>, label: String) {
         val s = _screen.value as? Screen.Browser ?: return
         if (refusedAtNasRoot()) return
-        val destination = if (s.path.isEmpty()) NasShares.shownName(s.share) else RemotePath.name(s.path)
-        val resolver = getApplication<Application>().contentResolver
+        val destination = SavedFolder(s.share, s.path).name
+        val resolver = app.contentResolver
         askIfTaken(items.map { it.name }) { conflict ->
             val log = TransferLog()
-            app.transfers.enqueue("$label in $destination") { fs, progress ->
+            enqueue("$label in $destination", setOf(NasChange(s.share, s.path))) { fs, progress ->
                 PhoneUploads.send(resolver, fs, items, s.share, s.path, conflict, log, progress)
             }
         }
@@ -1349,26 +1160,25 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * Context: launches a coroutine; the outcome arrives as a message.
      * Return: the job of the download.
      */
-    fun downloadTo(entry: RemoteEntry, uri: Uri) = viewModelScope.launch {
-        val resolver = getApplication<Application>().contentResolver
+    fun downloadTo(entry: RemoteEntry, uri: Uri) = tasks.launch {
+        val resolver = app.contentResolver
         try {
             repo.io { fs ->
                 val sent = (resolver.openOutputStream(uri) ?: error("Impossibile scrivere il file")).use { out ->
-                    Integrity.download(fs, entry.share, entry.path, out, showProgress("Scarico ${entry.name}"))
+                    Integrity.download(fs, entry.share, entry.path, out, tasks.progress("Scarico ${entry.name}"))
                 }
                 // read back what the phone stored: a copy that differs is removed, never left looking complete
-                _transfer.value = Transfer("Verifico ${entry.name}", -1, -1)
+                tasks.show(Transfer("Verifico ${entry.name}", -1, -1))
                 val stored = (resolver.openInputStream(uri) ?: error("Impossibile rileggere il file")).use { Integrity.sha256(it) }
                 if (stored != sent) {
+                    // not every app that stores documents can delete them: the error below is told anyway
                     runCatching { DocumentsContract.deleteDocument(resolver, uri) }
                     throw Integrity.mismatch(entry.name, "la copia sul telefono è diversa")
                 }
             }
             message("«${entry.name}» salvato sul telefono")
-        } catch (e: Exception) {
-            message(e.readable())
         } finally {
-            _transfer.value = null
+            tasks.hideProgress()
         }
     }
 
@@ -1379,6 +1189,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun readExtras() = app.extras.let {
         ExtrasState(it.lock, it.wakeOnLan, it.wakeMac, it.followNas, it.autoplayVideo, it.showNasOnFolders)
+    }
+
+    /* Private: changes one setting and shows it. */
+    private inline fun changeExtras(change: Extras.() -> Unit) {
+        app.extras.change()
+        _extras.value = readExtras()
     }
 
     /**
@@ -1394,9 +1210,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             message("Imposta prima un'impronta, il volto o un blocco schermo nelle impostazioni del telefono")
             return
         }
-        app.extras.lock = on
-        if (on) app.extras.lastUnlocked = System.currentTimeMillis()
-        _extras.value = readExtras()
+        changeExtras {
+            lock = on
+            if (on) lastUnlocked = System.currentTimeMillis()
+        }
     }
 
     /**
@@ -1405,10 +1222,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      *
      * Return: nothing.
      */
-    fun setWakeOnLan(on: Boolean) {
-        app.extras.wakeOnLan = on
-        _extras.value = readExtras()
-    }
+    fun setWakeOnLan(on: Boolean) = changeExtras { wakeOnLan = on }
 
     /**
      * setWakeMac() - saves the MAC address the Wake-on-LAN packet goes to
@@ -1416,10 +1230,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      *
      * Return: nothing.
      */
-    fun setWakeMac(mac: String) {
-        app.extras.wakeMac = mac
-        _extras.value = readExtras()
-    }
+    fun setWakeMac(mac: String) = changeExtras { wakeMac = mac }
 
     /**
      * setFollowNas() - turns on or off the address followed when the NAS changes it
@@ -1427,10 +1238,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      *
      * Return: nothing.
      */
-    fun setFollowNas(on: Boolean) {
-        app.extras.followNas = on
-        _extras.value = readExtras()
-    }
+    fun setFollowNas(on: Boolean) = changeExtras { followNas = on }
 
     /**
      * setAutoplayVideo() - turns "videos start by themselves" on or off
@@ -1438,10 +1246,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      *
      * Return: nothing.
      */
-    fun setAutoplayVideo(on: Boolean) {
-        app.extras.autoplayVideo = on
-        _extras.value = readExtras()
-    }
+    fun setAutoplayVideo(on: Boolean) = changeExtras { autoplayVideo = on }
 
     /**
      * setShowNasOnFolders() - turns on or off the NAS and user shown under each folder of File
@@ -1449,10 +1254,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      *
      * Return: nothing.
      */
-    fun setShowNasOnFolders(on: Boolean) {
-        app.extras.showNasOnFolders = on
-        _extras.value = readExtras()
-    }
+    fun setShowNasOnFolders(on: Boolean) = changeExtras { showNasOnFolders = on }
 
     /**
      * wakeNas() - sends the Wake-on-LAN packet to the NAS
@@ -1460,14 +1262,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * Context: launches a coroutine; the outcome arrives as a message.
      * Return: the job.
      */
-    fun wakeNas() = viewModelScope.launch {
-        try {
-            WakeOnLan.wake(app.extras.wakeMac, repo.host())
-            message("Segnale di accensione inviato: il NAS di solito risponde dopo un paio di minuti")
-        } catch (e: Exception) {
-            if (e is CancellationException) throw e
-            message(e.readable())
-        }
+    fun wakeNas() = tasks.launch {
+        WakeOnLan.wake(app.extras.wakeMac, repo.host())
+        message("Segnale di accensione inviato: il NAS di solito risponde dopo un paio di minuti")
     }
 
     private val _found = MutableStateFlow<List<FoundNas>?>(null)
@@ -1482,7 +1279,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * Context: launches a coroutine; the results arrive in [found].
      * Return: the job of the search.
      */
-    fun findNas() = viewModelScope.launch {
+    fun findNas() = tasks.launch {
         _finding.value = true
         try {
             _found.value = NasFinder.discover(app)
@@ -1491,27 +1288,24 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private var lastFollow = 0L
+    /* When the NAS was last looked for, in time since the phone started: the date may change. */
+    private var lastFollow: Long? = null
 
     /**
      * The NAS does not answer at its address: with the option on, looks for it on the network and moves to its new
      * address when the same NAS (same identity) answers there. At most once a minute.
      */
     private fun followIfMoved(error: Throwable) {
-        if (!app.extras.followNas || !error.isConnectionLost() && error !is java.net.UnknownHostException) return
-        val now = System.currentTimeMillis()
-        if (now - lastFollow < 60_000) return
+        if (!app.extras.followNas || !error.isConnectionLost() && error !is UnknownHostException) return
+        val now = SystemClock.elapsedRealtime()
+        if (lastFollow?.let { now - it < FOLLOW_EVERY_MS } == true) return
         lastFollow = now
-        viewModelScope.launch {
-            val candidates = runCatching { NasFinder.discover(app) }.getOrDefault(emptyList())
-            for (nas in candidates) {
-                if (repo.follow(nas.address)) {
-                    message("Il NAS ha cambiato indirizzo: ora è ${nas.address}, aggiornato nelle impostazioni")
-                    listingCache.clear()
-                    refresh()
-                    return@launch
-                }
-            }
+        // nothing found, or no way to look: the error of the listing is already on screen
+        tasks.launch(onError = {}) {
+            val moved = NasFinder.discover(app).firstOrNull { repo.follow(it.address) } ?: return@launch
+            message("Il NAS ha cambiato indirizzo: ora è ${moved.address}, aggiornato nelle impostazioni")
+            listingCache.clear()
+            refresh()
         }
     }
 
@@ -1597,13 +1391,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     // --- ZIP archives ---------------------------------------------------------------------------------------------
 
-    private val _archive = MutableStateFlow(ArchiveState())
-    val archive: StateFlow<ArchiveState> = _archive.asStateFlow()
-
-    private var openArchive: Pair<ZipArchive, RandomReader>? = null
+    val archive: StateFlow<ArchiveState> = zip.state
 
     /**
-     * openArchive() - opens a ZIP of the NAS like a folder
+     * openArchive() - opens a ZIP of the NAS like a folder, or tries again after an error
      * @param entry the archive
      *
      * Only its index is read, not the whole file.
@@ -1611,27 +1402,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * Return: nothing.
      */
     fun openArchive(entry: RemoteEntry) {
-        val s = _screen.value as? Screen.Browser ?: return
-        closeArchive()
-        _screen.value = Screen.Archive(s, entry, "")
-        _archive.value = ArchiveState(loading = true)
-        viewModelScope.launch {
-            try {
-                openArchive = repo.io { fs ->
-                    val reader = fs.openRandom(entry.share, entry.path)
-                    try {
-                        ZipArchive.read(reader) to reader
-                    } catch (e: Exception) {
-                        reader.close()
-                        throw e
-                    }
-                }
-                showArchiveDir()
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
-                _archive.value = ArchiveState(error = e.readable())
-            }
+        val returnTo = when (val s = _screen.value) {
+            is Screen.Browser -> s
+            is Screen.Archive -> s.returnTo
+            else -> return
         }
+        _screen.value = Screen.Archive(returnTo, entry, "")
+        zip.open(entry)
     }
 
     /**
@@ -1641,21 +1418,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * Return: nothing.
      */
     fun openArchiveFolder(item: ZipArchive.Entry) {
-        val s = _screen.value as? Screen.Archive ?: return
-        _screen.value = s.copy(dir = item.path)
-        showArchiveDir()
+        showArchiveFolder(_screen.value as? Screen.Archive ?: return, item.path)
     }
 
-    private fun showArchiveDir() {
-        val s = _screen.value as? Screen.Archive ?: return
-        val (zip, _) = openArchive ?: return
-        val items = zip.list(s.dir).sortedWith(compareByDescending<ZipArchive.Entry> { it.isDirectory }.thenBy(NaturalOrder) { it.name })
-        _archive.value = ArchiveState(items = items, loading = false)
-    }
-
-    private fun closeArchive() {
-        openArchive?.second?.let { r -> viewModelScope.launch(Dispatchers.IO) { runCatching { r.close() } } }
-        openArchive = null
+    private fun showArchiveFolder(from: Screen.Archive, dir: String) {
+        _screen.value = from.copy(dir = dir)
+        zip.show(dir)
     }
 
     /**
@@ -1667,37 +1435,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * Context: launches a coroutine.
      * Return: the job.
      */
-    fun openFromArchive(item: ZipArchive.Entry) = viewModelScope.launch {
-        val (zip, _) = openArchive ?: return@launch
-        val dir = app.shareCache.newFolder()
-        val local = File(dir, item.name)
-        try {
-            withContext(Dispatchers.IO) {
-                val progress = showProgress("Estraggo ${item.name}")
-                zip.open(item).use { input ->
-                    local.outputStream().use { out ->
-                        val buffer = ByteArray(64 * 1024)
-                        var done = 0L
-                        while (true) {
-                            val n = input.read(buffer)
-                            if (n < 0) break
-                            out.write(buffer, 0, n)
-                            done += n
-                            progress(done, item.size)
-                        }
-                    }
-                }
-            }
-            app.shareCache.scheduleCleanup()
-            events.send(UiEvent.OpenFile(local, item.name, edit = false))
-        } catch (e: Exception) {
-            dir.deleteRecursively()
-            if (e is CancellationException) throw e
-            message(e.readable())
-        } finally {
-            _transfer.value = null
-        }
-    }
+    fun openFromArchive(item: ZipArchive.Entry) = zip.openFile(item)
 
     /**
      * extractFromArchive() - extracts part of the archive, or all of it, next to the archive on the NAS
@@ -1715,7 +1453,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val targetName = item?.name ?: zipEntry.name.substringBeforeLast('.').ifEmpty { zipEntry.name }
         val start = { conflict: Conflict ->
             val log = TransferLog()
-            app.transfers.enqueue("Estrai «$targetName» da ${zipEntry.name}") { fs, progress ->
+            enqueue("Estrai «$targetName» da ${zipEntry.name}", setOf(NasChange(folder.share, folder.path))) { fs, progress ->
                 fs.openRandom(zipEntry.share, zipEntry.path).use { reader ->
                     val zip = ZipArchive.read(reader)
                     val files = zip.filesUnder(item?.path ?: "")
@@ -1731,7 +1469,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             message("Estrazione in coda: la trovi in ${RemotePath.name(folder.path).ifEmpty { folder.share }}")
         }
         // names in the NAS folder as it was listed before opening the archive
-        val taken = (listingCache["${folder.share}/${folder.path}"] ?: emptyList()).mapTo(HashSet()) { it.name.lowercase() }
+        val taken = (listingCache[listingKey(folder)] ?: emptyList()).mapTo(HashSet()) { it.name.lowercase() }
         if (targetName.lowercase() in taken) _conflictAsk.value = ConflictAsk(listOf(targetName), 1) { start(it) } else start(Conflict.KeepBoth)
     }
 
@@ -1761,27 +1499,30 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun loadTrash() {
         _trash.update { it.copy(loading = true, error = null) }
-        viewModelScope.launch {
-            try {
-                val browsing = ((_screen.value as? Screen.Trash)?.returnTo as? Screen.Browser)?.share
-                val saved = app.folders.all().map { it.share } + listOfNotNull(browsing)
-                val items = repo.io { fs ->
-                    // the folder of a whole other NAS stands for all its shares: their bins are shown too
-                    val shares = saved.flatMap { share ->
-                        if (!NasShares.isRoot(share)) listOf(share)
-                        else runCatching { fs.list(share, "").map { it.share } }.getOrDefault(emptyList())
-                    }.distinctBy { it.lowercase() }
-                    shares.flatMap { share ->
-                        runCatching { FileTrash.purge(fs, share) }
-                        runCatching { FileTrash.contents(fs, share) }.getOrDefault(emptyList())
-                    }
-                }.sortedByDescending { it.deletedAt }
-                _trash.value = TrashState(items = items)
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
-                _trash.update { it.copy(loading = false, error = e.readable()) }
-            }
+        // a reading started before a restore or a deletion must not bring back what they took away
+        trashJob?.cancel()
+        val onError = { e: Exception -> _trash.update { it.copy(loading = false, working = false, error = e.readable()) } }
+        trashJob = tasks.launch(onError) {
+            val browsing = ((_screen.value as? Screen.Trash)?.returnTo as? Screen.Browser)?.share
+            val saved = app.folders.all().map { it.share } + listOfNotNull(browsing)
+            _trash.value = TrashState(items = repo.io { fs -> readTrash(fs, saved) }, loading = false)
         }
+    }
+
+    private var trashJob: Job? = null
+
+    /* Private: the bins of [saved]; a share or a NAS that does not answer is left out, the others still show. */
+    private fun readTrash(fs: NasFileSystem, saved: List<String>): List<FileTrash.Item> {
+        // the folder of a whole other NAS stands for all its shares: their bins are shown too
+        val shares = saved.flatMap { share ->
+            if (!NasShares.isRoot(share)) listOf(share)
+            else runCatching { fs.list(share, "").map { it.share } }.getOrDefault(emptyList())
+        }.distinctBy { it.lowercase() }
+        return shares.flatMap { share ->
+            // what cannot be deleted now is tried again the next time the bin is opened
+            runCatching { FileTrash.purge(fs, share) }
+            runCatching { FileTrash.contents(fs, share) }.getOrDefault(emptyList())
+        }.sortedByDescending { it.deletedAt }
     }
 
     /**
@@ -1792,16 +1533,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * Return: the job.
      */
     fun restoreFromTrash(items: List<FileTrash.Item>) = viewModelScope.launch {
-        try {
+        if (items.isEmpty()) return@launch
+        tasks.attempt {
             val places = repo.io { fs -> items.map { FileTrash.restore(fs, it) } }
             val where = RemotePath.parent(places[0]).ifEmpty { items[0].share }
             message(if (items.size == 1) "«${items[0].entry.name}» ripristinato in $where" else "${items.size} elementi ripristinati")
-        } catch (e: Exception) {
-            if (e is CancellationException) throw e
-            message(e.readable())
         }
-        listingCache.clear()
-        app.nasChanged.tryEmit(null)
+        forgetOtherListings()
+        announceChange(items.mapTo(HashSet()) { NasChange(it.share, RemotePath.parent(it.original)) })
         if (_screen.value is Screen.Trash) loadTrash() else refresh()
     }
 
@@ -1809,12 +1548,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * deleteFromTrash() - deletes elements of the bin for good
      * @param items the elements
      *
-     * Context: launches a coroutine; the progress shows in [deletion].
+     * Context: launches a coroutine; [trash] says it is working meanwhile.
      * Return: the job.
      */
     fun deleteFromTrash(items: List<FileTrash.Item>) = viewModelScope.launch {
         _trash.update { it.copy(working = true) }
-        try {
+        tasks.attempt {
             val skipped = repo.io { fs -> items.count { !FileTrash.delete(fs, it) } }
             message(
                 when {
@@ -1823,9 +1562,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     else -> "${items.size - skipped} eliminati, $skipped non erano più nel cestino"
                 }
             )
-        } catch (e: Exception) {
-            if (e is CancellationException) throw e
-            message(e.readable())
         }
         loadTrash()
     }
@@ -1842,40 +1578,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * Context: launches a coroutine.
      * Return: the job of the download.
      */
-    fun open(entry: RemoteEntry, edit: Boolean) = viewModelScope.launch {
-        val id = UUID.randomUUID().toString()
-        val dir = File(getApplication<Application>().cacheDir, "edit/$id")
-        val local = File(dir, entry.name)
-        try {
-            val session = repo.io { fs ->
-                dir.mkdirs()
-                val sent = local.outputStream().use { out ->
-                    Integrity.download(fs, entry.share, entry.path, out, showProgress("Apro ${entry.name}"))
-                }
-                val stored = EditSync.sha256(local)
-                if (stored != sent) throw Integrity.mismatch(entry.name, "la copia sul telefono è diversa")
-                val remote = fs.stat(entry.share, entry.path) ?: entry
-                EditSession(
-                    id = id,
-                    share = entry.share,
-                    path = entry.path,
-                    localFile = local,
-                    baseHash = stored,
-                    remoteSize = remote.size,
-                    remoteModified = remote.modified,
-                    openedAt = System.currentTimeMillis(),
-                )
-            }
-            sessions.put(session)
-            events.send(UiEvent.OpenFile(local, entry.name, edit))
-        } catch (e: Exception) {
-            dir.deleteRecursively()
-            if (e is CancellationException) throw e
-            message(e.readable())
-        } finally {
-            _transfer.value = null
-        }
-    }
+    fun open(entry: RemoteEntry, edit: Boolean) = copies.open(entry, edit)
 
     // --- share ------------------------------------------------------------------------------------------------------
 
@@ -1890,35 +1593,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * Context: launches a coroutine.
      * Return: the job of the downloads.
      */
-    fun share(entries: List<RemoteEntry>) = viewModelScope.launch {
-        val files = entries.filter { !it.isDirectory }
-        if (files.isEmpty()) return@launch
-        if (files.size < entries.size) message("Le cartelle non si possono condividere: condivido solo i file")
-        val dir = app.shareCache.newFolder()
-        try {
-            val copies = repo.io { fs ->
-                val used = HashSet<String>()
-                files.mapIndexed { i, entry ->
-                    // two files with the same name from different folders: the second becomes "name (2).ext"
-                    val local = File(dir, uniqueName(entry.name, used))
-                    val label = if (files.size == 1) "Preparo ${entry.name}" else "Preparo ${i + 1} di ${files.size}: ${entry.name}"
-                    val sent = local.outputStream().use { out ->
-                        Integrity.download(fs, entry.share, entry.path, out, showProgress(label))
-                    }
-                    if (EditSync.sha256(local) != sent) throw Integrity.mismatch(entry.name, "la copia sul telefono è diversa")
-                    local
-                }
-            }
-            app.shareCache.scheduleCleanup()
-            events.send(UiEvent.Share(copies))
-        } catch (e: Exception) {
-            dir.deleteRecursively()
-            if (e is CancellationException) throw e
-            message(e.readable())
-        } finally {
-            _transfer.value = null
-        }
-    }
+    fun share(entries: List<RemoteEntry>) = copies.share(entries)
 
     /**
      * cleanShared() - deletes the copies made for a share, once the user is back in the app
@@ -1931,17 +1606,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) { app.shareCache.clean(ShareCache.GRACE_MS) }
     }
 
-    private fun uniqueName(name: String, used: MutableSet<String>): String {
-        if (used.add(name.lowercase())) return name
-        val dot = name.lastIndexOf('.').takeIf { it > 0 } ?: name.length
-        var n = 2
-        while (true) {
-            val candidate = name.substring(0, dot) + " ($n)" + name.substring(dot)
-            if (used.add(candidate.lowercase())) return candidate
-            n++
-        }
-    }
-
     /**
      * openFailed() - drops the copy of a file no app could open
      * @param file the copy
@@ -1949,7 +1613,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * Return: nothing.
      */
     fun openFailed(file: File) {
-        sessions.all().firstOrNull { it.localFile == file }?.let { sessions.remove(it) }
+        copies.forget(file)
         message("Nessuna app installata può aprire questo file")
     }
 
@@ -1961,110 +1625,28 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      *
      * Return: nothing.
      */
-    fun syncEdits() {
-        if (!repo.isConfigured || _syncPrompt.value != null) return
-        viewModelScope.launch {
-            syncMutex.withLock {
-                for (session in sessions.all()) {
-                    if (!session.localFile.exists()) {
-                        sessions.remove(session)
-                        continue
-                    }
-                    try {
-                        val hash = withContext(Dispatchers.IO) { EditSync.sha256(session.localFile) }
-                        val remote = repo.io { it.stat(session.share, session.path) }
-                        when (EditSync.decide(session, hash, remote)) {
-                            SyncDecision.Unchanged -> if (System.currentTimeMillis() - session.openedAt > KEEP_UNCHANGED_MS) {
-                                sessions.remove(session)
-                            }
-                            SyncDecision.Upload -> {
-                                uploadEdit(session, session.path, hash)
-                                message("«${RemotePath.name(session.path)}» aggiornato sul NAS")
-                            }
-                            is SyncDecision.Conflict -> {
-                                _syncPrompt.value = SyncPrompt(session, remoteMissing = false)
-                                return@withLock
-                            }
-                            SyncDecision.RemoteMissing -> {
-                                _syncPrompt.value = SyncPrompt(session, remoteMissing = true)
-                                return@withLock
-                            }
-                        }
-                    } catch (e: Exception) {
-                        message("Non riesco a salvare «${RemotePath.name(session.path)}» sul NAS: ${e.readable()}")
-                    }
-                }
-            }
-        }
-    }
+    fun syncEdits() = copies.sync()
 
     /**
      * resolveOverwrite() - conflict answer: replaces the NAS version with the phone's
      *
      * Return: nothing.
      */
-    fun resolveOverwrite() = resolve { session ->
-        uploadEdit(session, session.path, null)
-        message("«${RemotePath.name(session.path)}» sovrascritto sul NAS")
-    }
+    fun resolveOverwrite() = copies.overwrite()
 
     /**
      * resolveKeepBoth() - conflict answer: keeps both, the phone's version goes next to the original as a copy
      *
      * Return: nothing.
      */
-    fun resolveKeepBoth() = resolve { session ->
-        val copy = repo.io { EditSync.freeCopyPath(it, session.share, session.path, "dal telefono") }
-        uploadEdit(session, copy, null)
-        message("Salvato come «${RemotePath.name(copy)}»")
-    }
+    fun resolveKeepBoth() = copies.keepBoth()
 
     /**
      * resolveDiscard() - conflict answer: throws the phone's changes away
      *
      * Return: nothing.
      */
-    fun resolveDiscard() = resolve { session ->
-        sessions.remove(session)
-        message("Modifiche del telefono scartate")
-    }
-
-    private fun resolve(action: suspend (EditSession) -> Unit) {
-        val prompt = _syncPrompt.value ?: return
-        _syncPrompt.value = null
-        viewModelScope.launch {
-            try {
-                action(prompt.session)
-            } catch (e: Exception) {
-                message(e.readable())
-            }
-            syncEdits()
-        }
-    }
-
-    /** Uploads the edited copy to [target] and makes that the new agreed version of the session. */
-    private suspend fun uploadEdit(session: EditSession, target: String, knownHash: String?) {
-        val name = RemotePath.name(target)
-        try {
-            val hash = knownHash ?: withContext(Dispatchers.IO) { EditSync.sha256(session.localFile) }
-            val result = repo.io { fs ->
-                EditSync.safeOverwrite(fs, session.share, target, session.localFile, showProgress("Salvo $name sul NAS"))
-            }
-            sessions.put(
-                session.copy(
-                    path = target,
-                    baseHash = hash,
-                    remoteSize = result.size,
-                    remoteModified = result.modified,
-                    openedAt = System.currentTimeMillis(),
-                )
-            )
-        } finally {
-            _transfer.value = null
-        }
-        val s = _screen.value
-        if (s is Screen.Browser && s.share == session.share && s.path == RemotePath.parent(target)) refresh()
-    }
+    fun resolveDiscard() = copies.discard()
 
     // --- helpers ----------------------------------------------------------------------------------------------------
 
@@ -2083,13 +1665,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val s = _screen.value as? Screen.Browser ?: return
         if (refusedAtNasRoot()) return
         viewModelScope.launch {
-            try {
+            tasks.attempt {
                 block(s.share, s.path)
                 message(done)
-            } catch (e: Exception) {
-                message(e.readable())
             }
-            app.nasChanged.tryEmit(NasChange(s.share, s.path))
+            announceChange(setOf(NasChange(s.share, s.path)))
             refresh()
         }
     }
@@ -2100,9 +1680,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         return n
     }
 
-    private fun message(text: String) {
-        events.trySend(UiEvent.Message(text))
-    }
+    private fun message(text: String) = tasks.message(text)
 
     /**
      * showMessage() - shows a short message at the bottom of the screen, for screens with a view model of their own
@@ -2114,26 +1692,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (text.isNotEmpty()) message(text)
     }
 
-    /*
-     * Private: the progress of a download or upload as the bar over the screen shows it. The NAS reports every block,
-     * hundreds of times a second on a fast network: the bar moves at most four times a second, and at the end.
-     */
-    private fun showProgress(label: String): Progress {
-        var shownAt = 0L
-        return { done, total ->
-            val now = SystemClock.elapsedRealtime()
-            if (done == total || now - shownAt >= PROGRESS_EVERY_MS) {
-                shownAt = now
-                _transfer.value = Transfer(label, done, total)
-            }
-        }
-    }
-
     private companion object {
-        /** How often the progress bar of a download or upload moves at most: four times a second. */
-        const val PROGRESS_EVERY_MS = 250L
-        /** Unchanged copies are forgotten after a week: the editor is long closed by then. */
-        const val KEEP_UNCHANGED_MS = 7L * 24 * 60 * 60 * 1000
+        /** Listings kept to show a folder at once when going back to it. */
+        const val LISTINGS_MAX = 60
+        /** Typing a search: the subfolders are walked only after a pause this long. */
+        const val TYPING_PAUSE_MS = 350L
+        /** How often a search in the subfolders shows what it found so far. */
+        const val SEARCH_SHOW_EVERY_MS = 250L
+        /** Changes on the NAS are announced to the gallery once nothing has changed for this long. */
+        const val ANNOUNCE_AFTER_MS = 2_000L
+        /** Past this many changed folders the gallery is told that anything may have changed. */
+        const val ANNOUNCE_MAX = 8
+        /** A NAS that does not answer is looked for on the network at most once a minute. */
+        const val FOLLOW_EVERY_MS = 60_000L
         /** Folders whose scroll position is remembered; past this the memory starts again, it only saves a scroll. */
         const val SCROLL_MEMORY_MAX = 200
     }
