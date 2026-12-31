@@ -4,7 +4,7 @@
  * Copies new photos (and videos, if chosen) from the chosen albums to the NAS, each one verified by SHA-256; skips
  * those deleted on purpose from the gallery. Never deletes anything on the phone.
  *
- * Version: 1.28.6
+ * Version: 1.31.3
  */
 package io.github.thamichele.smbcommander.backup
 
@@ -25,14 +25,11 @@ import androidx.work.workDataOf
 import io.github.thamichele.smbcommander.NasChange
 import io.github.thamichele.smbcommander.R
 import io.github.thamichele.smbcommander.SmbCommanderApp
-import io.github.thamichele.smbcommander.core.BackupPlacement
 import io.github.thamichele.smbcommander.core.DeletedPhotos
-import io.github.thamichele.smbcommander.core.EditSync
-import io.github.thamichele.smbcommander.core.Integrity
-import io.github.thamichele.smbcommander.core.NasException
 import io.github.thamichele.smbcommander.core.NasFileSystem
 import io.github.thamichele.smbcommander.core.RemotePath
-import io.github.thamichele.smbcommander.core.makeDirs
+import io.github.thamichele.smbcommander.core.StoppableNasFileSystem
+import io.github.thamichele.smbcommander.data.SavedFolder
 import io.github.thamichele.smbcommander.widget.BackupWidget
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -72,43 +69,65 @@ class PhotoBackupWorker(context: Context, params: WorkerParameters) : CoroutineW
         // a visible notification keeps long first backups alive; Android may refuse it when we start in background
         runCatching { setForeground(foregroundInfo(0, pending.size)) }
 
-        val fs = try {
-            app.repository.fs().also { it.list(destination.share, destination.path) }
+        val fs = StoppableNasFileSystem(app.repository.fs()) { isStopped }
+        val deleted = try {
+            checkFolder(fs, destination)
+            // photos deleted from the gallery on purpose: never uploaded again, even after a reinstall. Without the
+            // list they would all come back, so a list that cannot be read stops the run like a NAS that is away
+            DeletedPhotos.read(fs, destination.share, destination.path)
         } catch (e: Exception) {
+            // stopped by Android while reading: not an error to show
+            if (isStopped) return Result.success()
             // most likely on a Wi-Fi away from home: the next hourly run tries again. Not a retry, which Android
             // would schedule again within seconds and then minutes, each time reading the whole gallery of the phone
-            finish(0, "NAS non raggiungibile: ${e.message ?: e.javaClass.simpleName}", pending.size)
+            finish(0, "NAS non raggiungibile: ${e.reason()}", pending.size)
             return Result.success()
         }
+        val uploader = PhotoUploader(applicationContext, fs, destination, settings.byMonth, deleted) { isStopped }
+        return uploadAll(uploader, pending)
+    }
 
-        // photos deleted from the gallery on purpose: never uploaded again, even after a reinstall
-        val deleted = runCatching { DeletedPhotos.read(fs, destination.share, destination.path) }.getOrDefault(emptySet())
-        val deletedSizes = DeletedPhotos.sizes(deleted)
-
-        val createdDirs = HashSet<String>()
+    /**
+     * uploadAll() - saves the photos one after the other
+     * @param uploader saves one photo
+     * @param pending the photos, not empty
+     *
+     * One unreadable or rejected photo must not block all the others: it is reported and tried again at the next run.
+     * Only when the NAS does not answer any more there is no point in going on.
+     *
+     * Return: retry when the NAS went away, else success.
+     */
+    private suspend fun uploadAll(uploader: PhotoUploader, pending: List<MediaItem>): Result {
         var uploaded = 0
         var lastError: String? = null
         for ((i, item) in pending.withIndex()) {
             if (isStopped) break
-            setProgress(workDataOf(PROGRESS_DONE to i, PROGRESS_TOTAL to pending.size))
-            if (i % 5 == 0) runCatching { setForeground(foregroundInfo(i, pending.size)) }
             try {
-                if (item.size !in deletedSizes || !wasDeleted(item, deleted)) {
-                    upload(fs, destination.share, folderFor(destination.path, item, settings.byMonth), item, createdDirs)
-                }
+                setProgress(workDataOf(PROGRESS_DONE to i, PROGRESS_TOTAL to pending.size))
+                if (i % NOTIFICATION_EVERY == 0) runCatching { setForeground(foregroundInfo(i, pending.size)) }
+                uploader.save(item)
                 app.backupLedger.add(item.key)
                 uploaded++
-            } catch (e: NasException) {
-                finish(uploaded, "Backup interrotto: ${e.message}", pending.size - uploaded)
-                return Result.retry()
             } catch (e: Exception) {
-                // one unreadable or rejected file must not block all the others
-                lastError = "«${item.name}» non salvato: ${e.message ?: e.javaClass.simpleName}"
+                // stopped in the middle of this photo: the next run starts again from it
+                if (isStopped) break
+                if (!uploader.nasAnswers()) {
+                    finish(uploaded, "Backup interrotto: ${e.reason()}", pending.size - uploaded)
+                    return Result.retry()
+                }
+                lastError = "«${item.name}» non salvato: ${e.reason()}"
             }
         }
         finish(uploaded, lastError, pending.size - uploaded)
         return Result.success()
     }
+
+    /* One look instead of the listing of a folder that may hold thousands of photos; list() gives the usual error. */
+    private fun checkFolder(fs: NasFileSystem, folder: SavedFolder) {
+        if (fs.stat(folder.share, folder.path)?.isDirectory != true) fs.list(folder.share, folder.path)
+    }
+
+    private fun Exception.reason(): String = message ?: javaClass.simpleName
 
     /** Remembers how the run went and shows it: status notification and home screen widget. */
     private fun finish(uploaded: Int, error: String?, pending: Int) {
@@ -119,26 +138,11 @@ class PhotoBackupWorker(context: Context, params: WorkerParameters) : CoroutineW
         BackupWidget.updateAll(applicationContext)
     }
 
-    private fun upload(fs: NasFileSystem, share: String, folder: String, item: MediaItem, createdDirs: MutableSet<String>) {
-        fs.makeDirs(share, folder, createdDirs)
-        val open = { openOriginal(applicationContext, item) }
-        // after a reinstall the ledger is empty: photos already on the NAS are recognised by size and hash
-        val placement = BackupPlacement.find(fs, share, RemotePath.child(folder, remoteName(item)), item.size) {
-            open().use { Integrity.sha256(it) }
-        }
-        if (placement is BackupPlacement.Upload) EditSync.safeUpload(fs, share, placement.path, item.size, open)
-    }
-
-    private fun wasDeleted(item: MediaItem, deleted: Set<String>): Boolean {
-        val hash = openOriginal(applicationContext, item).use { Integrity.sha256(it) }
-        return DeletedPhotos.entry(item.size, hash) in deleted
-    }
-
     override suspend fun getForegroundInfo(): ForegroundInfo = foregroundInfo(0, 0)
 
     private fun foregroundInfo(done: Int, total: Int): ForegroundInfo {
         val manager = applicationContext.getSystemService(NotificationManager::class.java)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && manager.getNotificationChannel(CHANNEL) == null) {
+        if (manager.getNotificationChannel(CHANNEL) == null) {
             manager.createNotificationChannel(
                 NotificationChannel(CHANNEL, "Backup foto", NotificationManager.IMPORTANCE_LOW)
             )
@@ -163,6 +167,9 @@ class PhotoBackupWorker(context: Context, params: WorkerParameters) : CoroutineW
         const val PROGRESS_TOTAL = "total"
         private const val CHANNEL = "backup"
         private const val NOTIFICATION_ID = 42
+
+        /* Photos between two updates of the notification: Android limits how often one may change. */
+        private const val NOTIFICATION_EVERY = 5
 
         /** The periodic run and a manual "run now" must never upload the same photo twice. */
         private val runLock = Mutex()
