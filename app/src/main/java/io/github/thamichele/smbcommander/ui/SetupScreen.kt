@@ -3,7 +3,7 @@
  *
  * Draws the form and the NAS found on the network; connecting is AppViewModel's job.
  *
- * Version: 1.30.0
+ * Version: 1.31.3
  */
 package io.github.thamichele.smbcommander.ui
 
@@ -90,7 +90,8 @@ fun SetupScreen(vm: AppViewModel, onBack: () -> Unit = { vm.back() }) {
     var host by rememberSaveable { mutableStateOf(saved?.host.orEmpty()) }
     var user by rememberSaveable { mutableStateOf(saved?.username.orEmpty()) }
     // the saved password is never shown again: left empty, the saved one is kept
-    var password by rememberSaveable { mutableStateOf("") }
+    // only in memory: the saved state of the app is written by Android in clear
+    var password by remember { mutableStateOf("") }
     var domain by rememberSaveable { mutableStateOf(saved?.domain.orEmpty()) }
     var confirmForget by remember { mutableStateOf(false) }
     val found by vm.found.collectAsStateWithLifecycle()
