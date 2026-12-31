@@ -4,7 +4,7 @@
  * Navigation, folders, file operations, editing, transfers, the bin and the settings. The NAS work itself is done by
  * the core module and by the stores of SmbCommanderApp.
  *
- * Version: 1.28.6
+ * Version: 1.31.3
  */
 package io.github.thamichele.smbcommander.ui
 
@@ -29,6 +29,7 @@ import io.github.thamichele.smbcommander.core.Integrity
 import io.github.thamichele.smbcommander.core.MultiNasFileSystem
 import io.github.thamichele.smbcommander.core.NasServer
 import io.github.thamichele.smbcommander.core.NasShares
+import io.github.thamichele.smbcommander.core.NaturalOrder
 import io.github.thamichele.smbcommander.core.RemoteEntry
 import io.github.thamichele.smbcommander.core.RemotePath
 import io.github.thamichele.smbcommander.core.SyncDecision
@@ -163,9 +164,9 @@ data class BrowserState(
                 (query.isBlank() || e.name.contains(query.trim(), ignoreCase = true))
         }
         val order = when (sort) {
-            SortMode.Name -> compareBy<RemoteEntry> { it.name.lowercase() }
+            SortMode.Name -> compareBy<RemoteEntry, String>(NaturalOrder) { it.name }
             SortMode.Date -> compareByDescending { it.modified }
-            SortMode.Size -> compareByDescending<RemoteEntry> { it.size }.thenBy { it.name.lowercase() }
+            SortMode.Size -> compareByDescending<RemoteEntry> { it.size }.thenBy(NaturalOrder) { it.name }
         }
         filtered.sortedWith(compareByDescending<RemoteEntry> { it.isDirectory }.then(order))
     }
@@ -1647,7 +1648,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private fun showArchiveDir() {
         val s = _screen.value as? Screen.Archive ?: return
         val (zip, _) = openArchive ?: return
-        val items = zip.list(s.dir).sortedWith(compareByDescending<ZipArchive.Entry> { it.isDirectory }.thenBy { it.name.lowercase() })
+        val items = zip.list(s.dir).sortedWith(compareByDescending<ZipArchive.Entry> { it.isDirectory }.thenBy(NaturalOrder) { it.name })
         _archive.value = ArchiveState(items = items, loading = false)
     }
 

@@ -5,7 +5,7 @@
  * what the gallery already knows: it never talks to the NAS and never renames or rearranges a folder. Moving the
  * photos is the job of Transfers, listing the folders that of GalleryIndex.
  *
- * Version: 1.20.0
+ * Version: 1.31.3
  */
 package io.github.thamichele.smbcommander.core
 
@@ -50,7 +50,8 @@ object Albums {
         }
         val unfilled = empty.filter { it !in folders }.map { Album(it, nameOf(root, it), 0, null, isDated(root, it)) }
         val (dated, named) = (filled + unfilled).partition { it.isDated }
-        return named.sortedBy { it.name.lowercase() } + dated.sortedByDescending { it.name }
+        val byName = compareBy<Album, String>(NaturalOrder) { it.name }
+        return named.sortedWith(byName) + dated.sortedWith(byName.reversed())
     }
 
     /**
