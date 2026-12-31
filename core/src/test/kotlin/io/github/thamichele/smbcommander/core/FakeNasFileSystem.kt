@@ -72,6 +72,12 @@ class FakeNasFileSystem : NasFileSystem {
         if (!files.keys.removeAll { it == k || it.startsWith("$k/") }) throw NasException("not found")
     }
 
+    override fun deleteIfEmpty(share: String, path: String): Boolean {
+        beforeDelete(path)
+        // folders exist only through their files: one with nothing inside is already gone
+        return files.keys.none { it.startsWith("${key(share, path)}/") }
+    }
+
     override fun rename(share: String, from: String, to: String, replace: Boolean) {
         val f = key(share, from)
         val t = key(share, to)

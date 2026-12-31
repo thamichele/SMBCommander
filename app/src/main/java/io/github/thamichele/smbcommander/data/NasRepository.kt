@@ -2,10 +2,9 @@
  * NasRepository.kt - the SMB connections of the app: the main NAS and the other NAS
  *
  * Opens, keeps and closes the connections and gives every screen one file system for all of them. Storing the
- * settings
- * is CredentialStore's job.
+ * settings is CredentialStore's job.
  *
- * Version: 1.31.2
+ * Version: 1.31.3
  */
 package io.github.thamichele.smbcommander.data
 
@@ -15,7 +14,10 @@ import io.github.thamichele.smbcommander.core.NasFileSystem
 import io.github.thamichele.smbcommander.core.NasServer
 import io.github.thamichele.smbcommander.core.NasShares
 import io.github.thamichele.smbcommander.core.SmbNasFileSystem
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
@@ -24,11 +26,16 @@ import kotlinx.coroutines.withContext
  */
 class NasRepository(private val credentials: CredentialStore) {
 
+    /* The connection to the main NAS; replaced only under [mainLock], together with the saved settings. */
     @Volatile
     private var current: NasFileSystem? = null
+    private val mainLock = Any()
 
     /* Connections to the other NAS by id, opened on first use. */
     private val otherConnections = HashMap<String, NasFileSystem>()
+
+    /* Closes the connections no longer used: closing may wait for one still being opened. */
+    private val closing = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val router = MultiNasFileSystem(main = ::mainFs, other = ::otherFs)
 
@@ -70,16 +77,11 @@ class NasRepository(private val credentials: CredentialStore) {
      * Return: nothing; a failure is thrown as NasException.
      */
     suspend fun connect(server: NasServer) = withContext(Dispatchers.IO) {
-        val fs = SmbNasFileSystem(server.copy(serverId = ""))
-        try {
-            fs.connect()
-        } catch (e: Exception) {
-            fs.close()
-            throw e
+        val fs = connected(server.copy(serverId = ""))
+        synchronized(mainLock) {
+            credentials.save(server.copy(serverId = fs.serverId))
+            replaceMain(fs)
         }
-        credentials.save(server.copy(serverId = fs.serverId))
-        current?.close()
-        current = fs
     }
 
     /**
@@ -94,32 +96,39 @@ class NasRepository(private val credentials: CredentialStore) {
     suspend fun follow(address: String): Boolean = withContext(Dispatchers.IO) {
         val saved = credentials.load() ?: return@withContext false
         if (saved.serverId.isEmpty() || saved.host.equals(address, ignoreCase = true)) return@withContext false
-        val fs = SmbNasFileSystem(saved.copy(host = address))
-        try {
-            fs.connect()
-        } catch (e: Exception) {
-            fs.close()
+        val fs = try {
+            connected(saved.copy(host = address))
+        } catch (_: Exception) {
+            // nobody there, or another machine: the caller tries the next address
             return@withContext false
         }
-        credentials.save(saved.copy(host = address))
-        current?.close()
-        current = fs
-        true
+        synchronized(mainLock) {
+            // the user may have forgotten or changed the NAS while this was connecting: their choice wins
+            val unchanged = credentials.load() == saved
+            if (unchanged) {
+                credentials.save(saved.copy(host = address))
+                replaceMain(fs)
+            } else {
+                closeLater(fs)
+            }
+            unchanged
+        }
     }
 
     /**
      * forget() - closes every connection and forgets every NAS
      *
+     * Context: does not wait for the connections to close.
      * Return: nothing.
      */
     fun forget() {
-        current?.close()
-        current = null
+        // the settings go first: nothing can open a new connection from them once the old one is taken away
+        credentials.clear()
+        synchronized(mainLock) { replaceMain(null) }
         synchronized(otherConnections) {
-            otherConnections.values.forEach { it.close() }
+            otherConnections.values.forEach(::closeLater)
             otherConnections.clear()
         }
-        credentials.clear()
         NasShares.names = emptyMap()
     }
 
@@ -138,7 +147,7 @@ class NasRepository(private val credentials: CredentialStore) {
      */
     fun hostOf(share: String): String? {
         val id = NasShares.nasOf(share) ?: return host()
-        return credentials.otherNas().find { it.id == id }?.server?.host
+        return credentials.otherHost(id)
     }
 
     /**
@@ -153,20 +162,16 @@ class NasRepository(private val credentials: CredentialStore) {
      * Return: the saved NAS.
      */
     suspend fun saveOther(id: String?, name: String, server: NasServer): OtherNas = withContext(Dispatchers.IO) {
-        val old = id?.let { known -> credentials.otherNas().find { it.id == known } }
+        val old = id?.let(credentials::otherNas)
         val keepPassword = old != null && server.password.isEmpty() &&
             old.server.host == server.host && old.server.username == server.username
         val full = if (keepPassword) server.copy(password = old.server.password) else server
-        val fs = SmbNasFileSystem(full.copy(serverId = ""))
-        try {
-            fs.connect()
-        } catch (e: Exception) {
-            fs.close()
-            throw e
-        }
+        val fs = connected(full.copy(serverId = ""))
         val nas = OtherNas(id ?: credentials.newOtherId(), name, full.copy(serverId = fs.serverId))
-        credentials.saveOther(nas)
-        synchronized(otherConnections) { otherConnections.put(nas.id, fs)?.close() }
+        synchronized(otherConnections) {
+            credentials.saveOther(nas)
+            otherConnections.put(nas.id, fs)?.let(::closeLater)
+        }
         NasShares.names = credentials.otherNames()
         nas
     }
@@ -175,11 +180,14 @@ class NasRepository(private val credentials: CredentialStore) {
      * removeOther() - closes and forgets another NAS
      * @param id the NAS
      *
+     * Context: does not wait for the connection to close.
      * Return: nothing.
      */
     fun removeOther(id: String) {
-        synchronized(otherConnections) { otherConnections.remove(id)?.close() }
-        credentials.removeOther(id)
+        synchronized(otherConnections) {
+            credentials.removeOther(id)
+            otherConnections.remove(id)?.let(::closeLater)
+        }
         NasShares.names = credentials.otherNames()
     }
 
@@ -191,18 +199,40 @@ class NasRepository(private val credentials: CredentialStore) {
     fun fs(): NasFileSystem = router
 
     private fun otherFs(id: String): NasFileSystem? = synchronized(otherConnections) {
-        otherConnections[id] ?: credentials.otherNas().find { it.id == id }?.let { nas ->
+        otherConnections[id] ?: credentials.otherNas(id)?.let { nas ->
             SmbNasFileSystem(nas.server, onPaired = { credentials.saveOtherPairing(id, it) })
                 .also { otherConnections[id] = it }
         }
     }
 
     /** The file system of the main NAS, created from the saved settings on first use. */
-    private fun mainFs(): NasFileSystem = current ?: synchronized(this) {
+    private fun mainFs(): NasFileSystem = current ?: synchronized(mainLock) {
         current ?: SmbNasFileSystem(
             credentials.load() ?: throw NasException("NAS non configurato"),
             onPaired = credentials::savePairing,
         ).also { current = it }
+    }
+
+    /* A file system for [server] that has already connected; on failure nothing stays open. Blocking. */
+    private fun connected(server: NasServer): SmbNasFileSystem {
+        val fs = SmbNasFileSystem(server)
+        try {
+            fs.connect()
+        } catch (e: Exception) {
+            fs.close()
+            throw e
+        }
+        return fs
+    }
+
+    /* Puts [fs] in place of the connection to the main NAS; the caller holds [mainLock]. */
+    private fun replaceMain(fs: NasFileSystem?) {
+        current?.let(::closeLater)
+        current = fs
+    }
+
+    private fun closeLater(fs: NasFileSystem) {
+        closing.launch { fs.close() }
     }
 
     /**
