@@ -3,7 +3,7 @@
  *
  * Reads only the parts of the file that hold the metadata, never the whole file. Showing them is InfoDialog's job.
  *
- * Version: 1.31.4
+ * Version: 1.31.3
  */
 package io.github.thamichele.smbcommander.data
 

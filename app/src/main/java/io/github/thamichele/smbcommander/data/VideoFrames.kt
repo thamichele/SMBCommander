@@ -9,7 +9,7 @@
  * It does not decide when a preview is animated: that is the screen's job
  * (VideoFrameCycle.kt). The switch that turns it all off lives here too.
  *
- * Version: 1.31.4
+ * Version: 1.31.3
  */
 package io.github.thamichele.smbcommander.data
 

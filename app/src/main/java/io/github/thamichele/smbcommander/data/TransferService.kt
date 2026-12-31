@@ -4,7 +4,7 @@
  * A notification with progress, Pausa and Annulla; holds CPU and Wi-Fi only while a transfer runs and stops itself
  * when the queue is empty or paused.
  *
- * Version: 1.28.6
+ * Version: 1.31.3
  */
 package io.github.thamichele.smbcommander.data
 

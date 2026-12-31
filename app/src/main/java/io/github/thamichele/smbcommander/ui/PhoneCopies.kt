@@ -4,7 +4,7 @@
  * Downloads a checked copy into a private folder, hands it to the other app and brings the changes back to the NAS.
  * Which version wins is decided by EditSync and, when both changed, by the user.
  *
- * Version: 1.31.4
+ * Version: 1.31.3
  */
 package io.github.thamichele.smbcommander.ui
 

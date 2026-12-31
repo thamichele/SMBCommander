@@ -4,17 +4,60 @@ Storia delle versioni di SMBCommander, la più recente in alto. Le versioni fino
 [release su GitHub](https://github.com/thamichele/SMBCommander/releases).
 
 ## 1.31.3 — 2026-12-31
-- Sicurezza: la password scritta nelle schermate dei NAS non viene più conservata nello stato temporaneo dell'app.
-  Ruotando il telefono mentre la si scrive va riscritta
+Release di sicurezza, stabilità e velocità: l'aspetto dell'app non cambia.
+
+**Ordinamento**
 - Corretto: l'ordinamento per nome confronta i numeri per valore. Il 10 viene dopo il 9 e non dopo l'1, e gli zeri
   davanti non contano: 1, 01 e 001 valgono uguale e stanno vicini. Vale per l'elenco dei file, gli archivi, le
   condivisioni del NAS, le cartelle di «Salva sul NAS» e gli album
-- Avanzamento di download, apertura, condivisione, estrazione da ZIP e salvataggio sul NAS aggiornato al massimo
-  quattro volte al secondo invece che a ogni blocco ricevuto
-- Musica: con lo schermo spento o l'app in background la posizione del brano non viene più aggiornata due volte al
-  secondo; i titoli della coda vengono riletti solo quando la coda cambia
-- Pulizia delle cache di miniature e anteprime video: data e dimensione di ogni file lette una volta sola
-- Galleria: confronti di cartelle e album senza creare stringhe nuove per ogni foto
+
+**Sicurezza**
+- La password scritta nelle schermate dei NAS non viene più conservata nello stato temporaneo dell'app. Ruotando il
+  telefono mentre la si scrive va riscritta
+- Cambiare la data del telefono non evita più lo sblocco dell'app. Dopo un riavvio del telefono, e una volta dopo
+  questo aggiornamento, lo sblocco viene chiesto di nuovo
+- Il selettore file di Android non mostra più il cestino della Pulizia rapida
+
+**File che non si perdono più**
+- Spostando una cartella fra due condivisioni, i file aggiunti o modificati durante la copia non vengono eliminati
+- «Tieni entrambi», «Salva sul NAS» e il backup non sovrascrivono un file comparso con lo stesso nome nel frattempo
+- Un file messo nel cestino non va perso se la connessione cade in quel momento
+- Una cartella che riceve un file proprio mentre viene tolta perché vuota non viene eliminata
+- Le modifiche salvate da altre app arrivano sul NAS anche se SMBCommander viene chiusa prima dell'invio
+- Pulizia rapida: svuotando il cestino non si perde una foto scartata nello stesso momento da un altro telefono; una
+  foto che non si riesce a leggere resta al suo posto; le scelte non ancora salvate non si perdono ricaricando
+
+**Connessione e trasferimenti**
+- Annullare un'operazione non interrompe più le altre in corso sul NAS
+- Rinomina, eliminazione e nuova cartella non risultano più fallite quando si è persa solo la risposta del NAS
+- Un NAS aggiunto non sparisce più se la sua password per un momento non si può leggere
+- Dimenticare o togliere un NAS non blocca più l'app
+- Pausa e annulla non lasciano file temporanei nascosti sul NAS
+- Alcuni archivi ZIP mostravano cartelle che non si aprivano; quelli danneggiati danno un errore chiaro
+
+**Backup foto**
+- Una foto che non supera la verifica non blocca più il backup delle altre
+- Le foto eliminate apposta non vengono più ricaricate se il loro elenco non si legge, e le eliminazioni fatte insieme
+  da galleria e Pulizia rapida restano tutte nell'elenco
+- Il backup si ferma subito quando lo chiede Android, e il suo registro regge a uno spegnimento durante la scrittura
+- «Libera spazio» chiuso durante il controllo non ricompare da solo
+
+**Miniature, musica e schermate**
+- Copertine, PDF e anteprime animate non restano più senza immagine dopo un errore di rete temporaneo; due brani con
+  lo stesso titolo non condividono più la copertina
+- Con la memoria del telefono piena non restano miniature incomplete, e le anteprime animate non chiudono l'app
+- La preparazione delle miniature in sottofondo non può più bloccarsi quando la galleria cambia
+- Cestino vuoto fermo sul caricamento, «Riprova» sugli archivi ZIP, archivio sbagliato aprendone due di seguito
+- La ricerca nelle sottocartelle si ferma quando si apre un'altra cartella
+
+**Più veloce**
+- Elenchi delle cartelle, riconnessione, apertura del cestino, copia e unione di cartelle con molti file
+- Galleria: date, categorie e album si ricalcolano solo quando cambia qualcosa, e non si rilegge tutta dopo ogni
+  trasferimento
+- Backup: parte senza elencare tutta la cartella del NAS e legge meno volte le foto
+- Avvio con più NAS; foto e video illeggibili non vengono riscaricati a ogni scorrimento
+- Avanzamento dei trasferimenti aggiornato al massimo quattro volte al secondo, e posizione del brano ferma con lo
+  schermo spento: meno batteria
 
 ## 1.31.1 — 2026-12-09
 - Tema scuro: alcune scritte restavano nere sul fondo scuro (titoli del lettore audio, schermata di blocco, finestra

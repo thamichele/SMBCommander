@@ -3,7 +3,7 @@
  *
  * Plain values made by AppViewModel and read by the screens; no NAS access and nothing of Android beyond files.
  *
- * Version: 1.31.4
+ * Version: 1.31.3
  */
 package io.github.thamichele.smbcommander.ui
 

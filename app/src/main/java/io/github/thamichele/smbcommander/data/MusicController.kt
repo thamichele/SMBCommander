@@ -4,7 +4,7 @@
  * Starts and controls MusicService and turns its state into what the mini player and the music player show. When
  * the service closes (long pause, end of the queue, stop) the controller lets go of it and the players disappear.
  *
- * Version: 1.31.4
+ * Version: 1.31.3
  */
 package io.github.thamichele.smbcommander.data
 

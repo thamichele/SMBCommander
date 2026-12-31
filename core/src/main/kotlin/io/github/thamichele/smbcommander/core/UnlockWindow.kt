@@ -5,7 +5,7 @@
  * Counts the time since the phone was turned on, never the date: the date can be set back by hand, and an unlock of
  * hours ago would look recent again. Asking for the unlock and saving its moment are the app's job.
  *
- * Version: 1.31.4
+ * Version: 1.31.3
  */
 package io.github.thamichele.smbcommander.core
 

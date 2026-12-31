@@ -4,7 +4,7 @@
  * One place says what happens to an error: a cancellation goes on, anything else becomes a message. What to do on the
  * NAS stays with the parts that use it.
  *
- * Version: 1.31.4
+ * Version: 1.31.3
  */
 package io.github.thamichele.smbcommander.ui
 

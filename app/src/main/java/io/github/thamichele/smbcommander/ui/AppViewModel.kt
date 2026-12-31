@@ -5,7 +5,7 @@
  * deletions, ZIP archives and the copies opened in other apps are done by NasDeletion, ArchiveBrowser and PhoneCopies,
  * the NAS work itself by the core module and by the stores of SmbCommanderApp. What the screens show is in AppState.
  *
- * Version: 1.31.4
+ * Version: 1.31.3
  */
 package io.github.thamichele.smbcommander.ui
 

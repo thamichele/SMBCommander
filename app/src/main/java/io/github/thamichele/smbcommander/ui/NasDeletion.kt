@@ -4,7 +4,7 @@
  * Used by the file browser, the gallery and the viewer. Showing the steps is DeletionProgress's and DeletionDialog's
  * job; asking for a confirmation and telling the outcome are AppViewModel's.
  *
- * Version: 1.31.4
+ * Version: 1.31.3
  */
 package io.github.thamichele.smbcommander.ui
 

@@ -4,7 +4,7 @@
  * Lets the mosaic of the gallery lay photos out by their real shape without asking the NAS anything. Making the
  * thumbnails is ThumbnailCache's job, keeping the file is KeyedLines'.
  *
- * Version: 1.31.4
+ * Version: 1.31.3
  */
 package io.github.thamichele.smbcommander.data
 

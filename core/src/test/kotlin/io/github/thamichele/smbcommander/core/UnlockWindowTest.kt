@@ -2,7 +2,7 @@
 /*
  * UnlockWindowTest.kt - tests of the time after an unlock in which the app does not ask again
  *
- * Version: 1.31.4
+ * Version: 1.31.3
  */
 package io.github.thamichele.smbcommander.core
 

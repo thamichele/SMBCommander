@@ -5,7 +5,7 @@
  * short hash that names files in the caches, and the writing and trimming of the folders of the image cache.
  * No state.
  *
- * Version: 1.31.4
+ * Version: 1.31.3
  */
 package io.github.thamichele.smbcommander.data
 

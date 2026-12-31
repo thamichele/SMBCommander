@@ -5,7 +5,7 @@
  * on any phone. Counting faces is the caller's job (Android's own face detector), and so is decoding the thumbnail.
  * Raise VERSION whenever a threshold changes, so the photos already sorted are looked at again.
  *
- * Version: 1.31.4
+ * Version: 1.31.3
  */
 package io.github.thamichele.smbcommander.core
 

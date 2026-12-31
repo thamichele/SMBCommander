@@ -4,7 +4,7 @@
  * Owns the NAS repository, the caches of thumbnails and video frames, the stores of settings and the transfer queue,
  * and the image loader Coil uses. Screens and workers reach them from here; nothing in it draws or talks to the user.
  *
- * Version: 1.31.4
+ * Version: 1.31.3
  */
 package io.github.thamichele.smbcommander
 

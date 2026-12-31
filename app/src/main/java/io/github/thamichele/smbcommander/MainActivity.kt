@@ -4,7 +4,7 @@
  * Hosts AppRoot, covers it while the optional app lock waits for the owner, and turns the intents of the widget and
  * of other apps into screens. Keeps no data of its own: everything lives in AppViewModel and SmbCommanderApp.
  *
- * Version: 1.31.4
+ * Version: 1.31.3
  */
 package io.github.thamichele.smbcommander
 

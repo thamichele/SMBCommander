@@ -4,7 +4,7 @@
  * Keeps the one archive open, reads its folders and extracts one file to the phone. Which folder is on screen is
  * AppViewModel's job, and extracting onto the NAS is the transfer queue's.
  *
- * Version: 1.31.4
+ * Version: 1.31.3
  */
 package io.github.thamichele.smbcommander.ui
 

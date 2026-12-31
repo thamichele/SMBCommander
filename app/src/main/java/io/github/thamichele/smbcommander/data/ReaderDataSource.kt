@@ -4,7 +4,7 @@
  * Only the parts they ask for travel. It also tells a file with nothing to show from a NAS that did not answer:
  * Android's decoder reports both the same way, but only the first is worth remembering.
  *
- * Version: 1.31.4
+ * Version: 1.31.3
  */
 package io.github.thamichele.smbcommander.data
 

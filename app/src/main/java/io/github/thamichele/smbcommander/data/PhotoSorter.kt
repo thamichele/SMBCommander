@@ -4,7 +4,7 @@
  * Looks at the thumbnails with Android's face detector and PhotoKinds; nothing leaves the phone. Each photo is looked
  * at once and the outcome is kept in a small file.
  *
- * Version: 1.31.4
+ * Version: 1.31.3
  */
 package io.github.thamichele.smbcommander.data
 

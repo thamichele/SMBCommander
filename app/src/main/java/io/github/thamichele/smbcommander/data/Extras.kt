@@ -4,7 +4,7 @@
  * App lock, Wake-on-LAN, finding the NAS again, videos that start by themselves, and the like. Kept on the phone
  * only.
  *
- * Version: 1.31.4
+ * Version: 1.31.3
  */
 package io.github.thamichele.smbcommander.data
 

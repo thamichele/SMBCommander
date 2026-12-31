@@ -53,7 +53,8 @@ class PhotoUploader(
         val target = RemotePath.child(folder, PhotoBackupWorker.remoteName(item))
         val placement = BackupPlacement.find(fs, destination.share, target, item.size) { hash }
         if (placement is BackupPlacement.Upload) {
-            EditSync.safeUpload(fs, destination.share, placement.path, item.size, { open(item) })
+            // the name was free a moment ago: another phone may have taken it since, and its photo stays
+            EditSync.safeUpload(fs, destination.share, placement.path, item.size, { open(item) }, replace = false)
         }
     }
 
