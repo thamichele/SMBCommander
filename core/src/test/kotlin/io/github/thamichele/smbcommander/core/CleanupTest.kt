@@ -194,6 +194,10 @@ class CleanupTest {
                 folders.removeAll { RemotePath.isInside(it, path) }
                 nas.files.keys.removeAll { RemotePath.isInside(it, "$share/$path") }
             }
+
+            // as the NAS does: refused when a file or a folder is inside
+            override fun deleteIfEmpty(share: String, path: String): Boolean =
+                list(share, path).isEmpty() && folders.remove(path)
         }
         CleanupTrash.removeFolders(fs, "foto", "Backup")
         assertEquals("late", nas.read("foto", late))
