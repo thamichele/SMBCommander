@@ -6,6 +6,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
 
 class EditSyncTest {
 
@@ -92,5 +94,57 @@ class EditSyncTest {
         fs.put("docs", "foto.jpg", "x")
         fs.put("docs", "foto (2).jpg", "x")
         assertEquals("foto (3).jpg", EditSync.freePath(fs, "docs", "foto.jpg"))
+    }
+
+    @Test
+    fun aNameTakenDuringTheUploadIsNotOverwritten() {
+        fs.beforeRename = {
+            fs.beforeRename = {}
+            fs.put("docs", "note.txt", "di un altro")
+        }
+        val saved = EditSync.safeUpload(fs, "docs", "note.txt", 3, { "mio".byteInputStream() }, replace = false)
+        assertEquals("note (2).txt", saved.path)
+        assertEquals("di un altro", fs.read("docs", "note.txt"))
+        assertEquals("mio", fs.read("docs", "note (2).txt"))
+    }
+
+    @Test
+    fun theSameFileSentBeforeAStopIsNotDoubled() {
+        fs.put("docs", "note.txt", "mio")
+        val saved = EditSync.safeUpload(fs, "docs", "note.txt", 3, { "mio".byteInputStream() }, replace = false)
+        assertEquals("note.txt", saved.path)
+        assertEquals(setOf("docs/note.txt"), fs.files.keys)
+    }
+
+    @Test
+    fun anInterruptedUploadLeavesNoTemporaryFile() {
+        // as the SMB library does: nothing works on an interrupted thread
+        fs.beforeDelete = { if (Thread.currentThread().isInterrupted) throw NasException("interrupted") }
+        fs.failUploadAfter = 1
+        Thread.currentThread().interrupt()
+        try {
+            EditSync.safeUpload(fs, "docs", "note.txt", 3, { "mio".byteInputStream() })
+            fail("upload should fail")
+        } catch (e: NasException) {
+            assertTrue("the interruption is still there for the caller", Thread.interrupted())
+        }
+        assertTrue(fs.files.isEmpty())
+    }
+
+    @Test
+    fun twoUploadsOfTheSameFileTakeTurns() {
+        val inside = AtomicInteger()
+        val together = AtomicInteger()
+        val threads = List(4) {
+            thread {
+                EditSync.withTempFile(fs, "docs", "note.txt") {
+                    if (inside.incrementAndGet() > 1) together.incrementAndGet()
+                    Thread.sleep(20)
+                    inside.decrementAndGet()
+                }
+            }
+        }
+        threads.forEach { it.join() }
+        assertEquals(0, together.get())
     }
 }

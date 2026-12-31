@@ -170,4 +170,73 @@ class TransfersTest {
             assertEquals(-1, r.read(10, buf, 0, 4))
         }
     }
+
+    /* Makes [action] happen once, the first time the name [name] is about to be given. */
+    private fun justBeforeNaming(name: String, action: () -> Unit) {
+        fs.beforeRename = { to ->
+            if (to == name) {
+                fs.beforeRename = {}
+                action()
+            }
+        }
+    }
+
+    @Test
+    fun aFileAddedDuringAMoveBetweenSharesStays() {
+        fs.put("home", "Foto/a.jpg", "a")
+        fs.afterCopy = { fs.files["home/Foto/nuova.jpg"] ?: fs.put("home", "Foto/nuova.jpg", "n") }
+        Transfers.move(fs, entry("home", "Foto"), "backup", "")
+        assertEquals("a", fs.read("backup", "Foto/a.jpg"))
+        assertNull(fs.read("home", "Foto/a.jpg"))
+        assertEquals("n", fs.read("home", "Foto/nuova.jpg"))
+    }
+
+    @Test
+    fun aFileChangedAfterItsCopyStays() {
+        fs.put("home", "Foto/a.jpg", "a")
+        fs.put("home", "Foto/b.jpg", "b")
+        fs.afterCopy = { if (it == "Foto/b.jpg") fs.put("home", "Foto/a.jpg", "a, changed") }
+        Transfers.move(fs, entry("home", "Foto"), "backup", "")
+        assertEquals("a, changed", fs.read("home", "Foto/a.jpg"))
+        assertNull(fs.read("home", "Foto/b.jpg"))
+    }
+
+    @Test
+    fun aMoveBetweenSharesFromAnOldListingStillMoves() {
+        fs.put("home", "a.txt", "old")
+        val listed = entry("home", "a.txt")
+        fs.put("home", "a.txt", "newer")
+        Transfers.move(fs, listed, "backup", "")
+        assertEquals("newer", fs.read("backup", "a.txt"))
+        assertNull(fs.read("home", "a.txt"))
+    }
+
+    @Test
+    fun keepBothNeverOverwritesANameTakenDuringTheCopy() {
+        fs.put("home", "Doc/a.txt", "mine")
+        justBeforeNaming("Archivio/a.txt") { fs.put("home", "Archivio/a.txt", "somebody else's") }
+        assertEquals("Archivio/a (2).txt", Transfers.copy(fs, entry("home", "Doc/a.txt"), "home", "Archivio"))
+        assertEquals("somebody else's", fs.read("home", "Archivio/a.txt"))
+        assertEquals("mine", fs.read("home", "Archivio/a (2).txt"))
+        assertEquals(3, fs.files.size)
+    }
+
+    @Test
+    fun keepBothNeverOverwritesANameTakenDuringAMove() {
+        fs.put("home", "Doc/a.txt", "mine")
+        justBeforeNaming("Archivio/a.txt") { fs.put("home", "Archivio/a.txt", "somebody else's") }
+        assertEquals("Archivio/a (2).txt", Transfers.move(fs, entry("home", "Doc/a.txt"), "home", "Archivio"))
+        assertEquals("somebody else's", fs.read("home", "Archivio/a.txt"))
+        assertEquals("mine", fs.read("home", "Archivio/a (2).txt"))
+        assertNull(fs.read("home", "Doc/a.txt"))
+    }
+
+    @Test
+    fun aFileInTheWayOfAFolderIsKept() {
+        fs.put("home", "Foto/2026/a.jpg", "a")
+        fs.put("backup", "Foto/2026", "a file")
+        Transfers.copy(fs, entry("home", "Foto"), "backup", "", conflict = Conflict.Replace)
+        assertEquals("a file", fs.read("backup", "Foto/2026"))
+        assertEquals("a", fs.read("backup", "Foto/2026 (2)/a.jpg"))
+    }
 }

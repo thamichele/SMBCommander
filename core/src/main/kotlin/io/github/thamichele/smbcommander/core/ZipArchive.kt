@@ -92,8 +92,18 @@ class ZipArchive private constructor(private val reader: RandomReader, val entri
         val dataStart = entry.localHeader + LOCAL_HEADER_SIZE + le16(header, LOCAL_NAME_LENGTH) + le16(header, LOCAL_EXTRA_LENGTH)
         // the inflater may ask for one byte past the data to finish: it gets a zero, as java.util.zip does
         val raw: InputStream = RangeStream(reader, dataStart, entry.compressedSize, pad = entry.method == DEFLATED)
-        val data = if (entry.method == DEFLATED) InflaterInputStream(raw, Inflater(true), INFLATE_BUFFER_BYTES) else raw
-        return CrcCheck(data, entry)
+        return CrcCheck(if (entry.method == DEFLATED) RawInflaterStream(raw) else raw, entry)
+    }
+
+    /* An inflater passed by hand is not released by the stream: its memory is outside the heap, freed only by end(). */
+    private class RawInflaterStream(raw: InputStream) : InflaterInputStream(raw, Inflater(true), INFLATE_BUFFER_BYTES) {
+        override fun close() {
+            try {
+                super.close()
+            } finally {
+                inf.end()
+            }
+        }
     }
 
     private class RangeStream(private val reader: RandomReader, private var position: Long, private var left: Long, private var pad: Boolean) : InputStream() {
@@ -126,7 +136,8 @@ class ZipArchive private constructor(private val reader: RandomReader, val entri
         }
         override fun read(b: ByteArray, off: Int, len: Int): Int {
             val n = super.read(b, off, len)
-            if (n > 0) { crc.update(b, off, n); count += n; checkSize() } else check()
+            // 0 is the answer to a read of 0 bytes, not the end of the file
+            if (n > 0) { crc.update(b, off, n); count += n; checkSize() } else if (n < 0) check()
             return n
         }
         /* An entry that inflates past its declared size is a "ZIP bomb": stopped now, not after filling the NAS. */
@@ -146,7 +157,7 @@ class ZipArchive private constructor(private val reader: RandomReader, val entri
         private const val END_SIG = 0x06054b50L
         private const val ZIP64_LOCATOR_SIG = 0x07064b50L
         private const val ZIP64_END_SIG = 0x06064b50L
-        private const val MAX_ENTRIES = 200_000
+        private const val MAX_ENTRIES = 200_000L
         private const val BAD_INDEX = "Indice dell'archivio non valido"
 
         /* Fixed parts of the records, APPNOTE.TXT 4.3. */
@@ -194,8 +205,9 @@ class ZipArchive private constructor(private val reader: RandomReader, val entri
          */
         fun read(reader: RandomReader): ZipArchive {
             val index = findIndex(reader)
-            if (index.count > MAX_ENTRIES || index.size > MAX_INDEX_BYTES || index.offset < 0 ||
-                index.offset + index.size > reader.size
+            // the values of a ZIP64 record are 64 bits of anything: negative ones, and sums that overflow, included
+            if (index.count !in 0..MAX_ENTRIES || index.size !in 0..MAX_INDEX_BYTES ||
+                index.offset !in 0..reader.size - index.size
             ) {
                 throw NasException(BAD_INDEX)
             }
@@ -203,7 +215,10 @@ class ZipArchive private constructor(private val reader: RandomReader, val entri
             readAt(reader, index.offset, dir)
             val entries = ArrayList<Entry>()
             var p = 0
+            var records = 0
             while (p + CENTRAL_HEADER_SIZE <= dir.size && le32(dir, p) == CENTRAL_SIG) {
+                // the count the archive declares may be false: the records read are counted too
+                if (++records > MAX_ENTRIES) throw NasException(BAD_INDEX)
                 readCentralEntry(dir, p)?.let { entries += it }
                 p += CENTRAL_HEADER_SIZE + le16(dir, p + 28) + le16(dir, p + 30) + le16(dir, p + 32)
             }
@@ -240,13 +255,18 @@ class ZipArchive private constructor(private val reader: RandomReader, val entri
             val sizes = longArrayOf(le32(dir, p + 24), le32(dir, p + 20), le32(dir, p + 42))
             val nameStart = p + CENTRAL_HEADER_SIZE
             readZip64Extra(dir, nameStart + nameLength, le16(dir, p + 30), sizes)
+            if (sizes.any { it < 0 }) throw NasException(BAD_INDEX)
             val nameBytes = dir.copyOfRange(nameStart, nameStart + nameLength)
-            val name = decodeName(nameBytes, utf8 = flags and FLAG_UTF8 != 0).replace('\\', '/').trimStart('/')
+            val name = decodeName(nameBytes, utf8 = flags and FLAG_UTF8 != 0).replace('\\', '/')
             // a name that climbs out of the archive ("../") is left out: extracting it could write anywhere
-            if (name.isEmpty() || name.split('/').any { it == ".." }) return null
+            if (".." in name && name.split('/').any { it == ".." }) return null
+            // "./a" and "a//b" are written as "a" and "a/b", or the folders "." and "" would lead nowhere
+            val path = RemotePath.normalize(name)
+            if (path.isEmpty()) return null
+            val isDirectory = name.endsWith("/")
             return Entry(
-                path = name,
-                isDirectory = name.endsWith("/"),
+                path = if (isDirectory) "$path/" else path,
+                isDirectory = isDirectory,
                 size = sizes[0],
                 compressedSize = sizes[1],
                 method = le16(dir, p + 10),
@@ -360,7 +380,8 @@ object ZipExtract {
                 log.skip(key)
                 continue
             }
-            EditSync.safeUpload(fs, share, target, entry.size, { archive.open(entry) }) { done, total -> progress(entry.name, done, total) }
+            val replace = conflict == Conflict.Replace && target == path
+            EditSync.safeUpload(fs, share, target, entry.size, { archive.open(entry) }, replace) { done, total -> progress(entry.name, done, total) }
             log.finished(key)
         }
     }
