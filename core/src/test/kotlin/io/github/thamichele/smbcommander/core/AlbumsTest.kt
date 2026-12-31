@@ -135,4 +135,13 @@ class AlbumsTest {
         assertEquals("già lì", fs.read("foto", "Backup/Vacanze/a.jpg"))
         assertEquals("nuova", fs.read("foto", target))
     }
+
+    @Test
+    fun holdsOnlyTheFolderItself() {
+        val paths = listOf("x.jpg", "a/x.jpg", "ab/x.jpg", "a/b/x.jpg", "Foto/2026/x.jpg")
+        val albums = listOf("", "a", "ab", "a/b", "Foto", "Foto/2026")
+        for (path in paths) for (album in albums) {
+            assertEquals("$path in $album", path.substringBeforeLast('/', "") == album, Albums.holds(album, path))
+        }
+    }
 }

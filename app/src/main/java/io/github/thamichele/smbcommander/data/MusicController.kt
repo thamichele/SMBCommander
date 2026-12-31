@@ -4,7 +4,7 @@
  * Starts and controls MusicService and turns its state into what the mini player and the music player show. When
  * the service closes (long pause, end of the queue, stop) the controller lets go of it and the players disappear.
  *
- * Version: 1.31.0
+ * Version: 1.31.2
  */
 package io.github.thamichele.smbcommander.data
 
@@ -28,6 +28,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -169,7 +170,7 @@ class MusicController(private val context: Context) {
             }
             controller = c
             c.addListener(object : Player.Listener {
-                override fun onEvents(player: Player, events: Player.Events) = publish()
+                override fun onEvents(player: Player, events: Player.Events) = publish(events)
             })
             waiting.toList().also { waiting.clear() }.forEach { it(c) }
             publish()
@@ -185,7 +186,11 @@ class MusicController(private val context: Context) {
         _state.value = MusicState()
     }
 
-    private fun publish() {
+    /*
+     * Private: turns the player into the state of the screens. [events] are the changes that led here, null when
+     * everything may have changed: the titles of the queue are read again only when the queue itself changed.
+     */
+    private fun publish(events: Player.Events? = null) {
         val c = controller ?: return
         val meta = c.mediaMetadata
         val previous = _state.value
@@ -200,7 +205,7 @@ class MusicController(private val context: Context) {
             title = meta.title?.toString().orEmpty(),
             // the folder set by itemOf(), not the artist the file itself may name
             folder = c.currentMediaItem?.mediaMetadata?.artist?.toString().orEmpty(),
-            queue = List(c.mediaItemCount) { c.getMediaItemAt(it).mediaMetadata.title?.toString().orEmpty() },
+            queue = queueOf(c, previous.queue, events),
             subtitle = listOfNotNull(meta.artist?.toString(), meta.albumTitle?.toString()).distinct().joinToString(" · "),
             playing = c.isPlaying,
             buffering = c.playbackState == Player.STATE_BUFFERING,
@@ -214,11 +219,18 @@ class MusicController(private val context: Context) {
         if (c.isPlaying && ticker?.isActive != true) {
             ticker = scope.launch {
                 while (isActive && controller?.isPlaying == true) {
-                    delay(TICK_MS)
+                    // nobody is looking (screen off, app in the background): no wake-ups until someone looks again
+                    if (_state.subscriptionCount.value == 0) _state.subscriptionCount.first { it > 0 } else delay(TICK_MS)
                     _state.value = _state.value.copy(position = controller?.currentPosition?.coerceAtLeast(0) ?: 0)
                 }
             }
         }
+    }
+
+    /* Private: the titles of the queue, the ones already known while the queue stays the same. */
+    private fun queueOf(c: MediaController, known: List<String>, events: Player.Events?): List<String> {
+        val unchanged = events != null && !events.contains(Player.EVENT_TIMELINE_CHANGED) && known.size == c.mediaItemCount
+        return if (unchanged) known else List(c.mediaItemCount) { c.getMediaItemAt(it).mediaMetadata.title?.toString().orEmpty() }
     }
 
     private companion object {

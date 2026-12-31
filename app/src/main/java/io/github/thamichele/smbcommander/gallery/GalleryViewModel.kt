@@ -4,7 +4,7 @@
  * Shows at once what the phone knows, then walks the backup folder for what changed; deletes, moves to albums and
  * shares. Only the backup folder of the main NAS is shown.
  *
- * Version: 1.28.6
+ * Version: 1.31.2
  */
 package io.github.thamichele.smbcommander.gallery
 
@@ -590,7 +590,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     private fun isDeleted(e: RemoteEntry): Boolean {
         if (deleted.isEmpty()) return false
         val k = key(e)
-        return deleted.any { k == it || k.startsWith("$it/") }
+        return deleted.any { RemotePath.isInside(k, it) }
     }
 
     private companion object {

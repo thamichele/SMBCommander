@@ -9,7 +9,7 @@
  * It does not decide when a preview is animated: that is the screen's job
  * (VideoFrameCycle.kt). The switch that turns it all off lives here too.
  *
- * Version: 1.27.0
+ * Version: 1.31.2
  */
 package io.github.thamichele.smbcommander.data
 
@@ -217,17 +217,16 @@ class VideoFrames(
      */
     @Synchronized
     fun trim() {
-        val files = dir.listFiles()?.sortedByDescending { it.lastModified() } ?: return
         val stale = System.currentTimeMillis() - STALE_PART_MS
         var total = 0L
-        for (f in files) {
+        for (f in newestFirst(dir)) {
             // a frame being written right now is left alone; one left by a crash goes
-            if (f.name.endsWith(PART_SUFFIX)) {
-                if (f.lastModified() < stale) f.delete()
+            if (f.file.name.endsWith(PART_SUFFIX)) {
+                if (f.modified < stale) f.file.delete()
                 continue
             }
-            total += f.length()
-            if (total > MAX_BYTES) f.delete()
+            total += f.length
+            if (total > MAX_BYTES) f.file.delete()
         }
     }
 

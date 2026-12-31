@@ -54,4 +54,14 @@ class RemotePathTest {
         assertFalse(RemotePath.isValidName("  "))
         assertFalse(RemotePath.isValidName("fine."))
     }
+
+    @Test
+    fun isInsideMatchesThePrefix() {
+        val paths = listOf("", "a", "ab", "a/b", "a/b/c", "ab/c", "b/a", "Foto/2026", "Foto/2026/x.jpg", "Foto/20261/x")
+        for (path in paths) for (dir in paths) {
+            assertEquals("$path in $dir", path == dir || path.startsWith("$dir/"), RemotePath.isInside(path, dir))
+        }
+        assertTrue(RemotePath.isInside("Foto/2026/x.jpg", "Foto"))
+        assertFalse(RemotePath.isInside("Foto2/x.jpg", "Foto"))
+    }
 }

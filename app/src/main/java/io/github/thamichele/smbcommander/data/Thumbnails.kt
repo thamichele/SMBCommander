@@ -5,7 +5,7 @@
  * every later view loads it from the phone. Video frames, song covers and the first page of a PDF become pictures the
  * same way. The originals stay on the NAS and are never changed. Animated video previews are VideoFrames' job.
  *
- * Version: 1.28.6
+ * Version: 1.31.2
  */
 package io.github.thamichele.smbcommander.data
 
@@ -251,11 +251,10 @@ class ThumbnailCache(private val dir: File, private val repository: NasRepositor
         // the reduced 1600 px previews of older versions are no longer used
         File(dir, "previews").deleteRecursively()
         for (variant in ImageSize.entries) {
-            val files = File(dir, variant.folder).listFiles()?.sortedByDescending { it.lastModified() } ?: continue
             var total = 0L
-            for (f in files) {
-                total += f.length()
-                if (total > variant.maxBytes) f.delete()
+            for (f in newestFirst(File(dir, variant.folder))) {
+                total += f.length
+                if (total > variant.maxBytes) f.file.delete()
             }
         }
     }

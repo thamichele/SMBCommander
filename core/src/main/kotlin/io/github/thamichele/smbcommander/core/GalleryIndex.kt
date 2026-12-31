@@ -5,7 +5,7 @@
  * changed; GalleryDates works out the month of a photo from its folders, its name or its date. Walking the NAS and
  * storing the index on the phone are the app's job: this file does no I/O.
  *
- * Version: 1.28.6
+ * Version: 1.31.2
  */
 package io.github.thamichele.smbcommander.core
 
@@ -70,7 +70,7 @@ class GalleryIndex(initial: Collection<RemoteEntry> = emptyList()) {
      */
     @Synchronized
     fun retain(seen: Set<String>, failed: Set<String>): Boolean {
-        val isGone = { dir: String -> dir !in seen && failed.none { dir == it || dir.startsWith("$it/") } }
+        val isGone = { dir: String -> dir !in seen && failed.none { RemotePath.isInside(dir, it) } }
         val gone = byDir.keys.filter(isGone)
         gone.forEach { byDir.remove(it) }
         val changed = emptyDirs.removeAll(isGone) || gone.isNotEmpty()
@@ -121,7 +121,7 @@ class GalleryIndex(initial: Collection<RemoteEntry> = emptyList()) {
         val left = byDir[from]?.filterNot { it.path == entry.path }
         if (left != null && left.isEmpty()) {
             byDir.remove(from)
-            if (byDir.keys.none { it.startsWith("$from/") }) emptyDirs += from
+            if (byDir.keys.none { it != from && RemotePath.isInside(it, from) }) emptyDirs += from
         } else if (left != null) {
             byDir[from] = left
         }
