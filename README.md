@@ -44,6 +44,9 @@ ma hanno problemi che nell'uso di tutti i giorni pesano:
   fine dei brani si chiude da solo.
 - **Anteprime di PDF e copertine**: negli elenchi i PDF (fino a 30 MB) mostrano la prima pagina e le canzoni la
   copertina dell'album salvata nel file, con lo stesso sistema di cache delle foto.
+- **Vista a blocchi**, su Android e su PC Linux: ogni cartella mostra le prime foto o i primi video che contiene, come in
+  Windows, e i video scorrono una decina di fotogrammi, uno al secondo. Dal NAS viaggia solo ciò che resta sullo schermo,
+  una volta sola: poi le miniature si leggono dalla cache. Sul telefono c'è anche nella schermata iniziale.
 - **Archivi ZIP**: un file `.zip` sul NAS si apre come una cartella senza scaricarlo (viaggia solo l'indice). Un file
   dell'archivio si apre con un'altra app estraendo solo quello; «Estrai nella cartella del NAS» mette sul NAS un file,
   una cartella o tutto l'archivio (in una cartella con il suo nome), con le solite verifiche e la coda dei

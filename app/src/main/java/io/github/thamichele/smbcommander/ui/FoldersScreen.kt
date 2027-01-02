@@ -3,7 +3,7 @@
  *
  * Nothing of the NAS appears on its own; adding and removing folders is AppViewModel's job.
  *
- * Version: 1.30.0
+ * Version: 1.33.0
  */
 package io.github.thamichele.smbcommander.ui
 
@@ -19,12 +19,16 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -52,11 +56,18 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.thamichele.smbcommander.core.NasShares
+import io.github.thamichele.smbcommander.core.RemoteEntry
 import io.github.thamichele.smbcommander.data.OtherNas
 import io.github.thamichele.smbcommander.data.SavedFolder
 import io.github.thamichele.smbcommander.ui.theme.Arancio
 import io.github.thamichele.smbcommander.ui.theme.ArancioShape
 import io.github.thamichele.smbcommander.ui.theme.ArancioType
+
+/* Narrowest block of the start screen: two side by side on a phone. */
+private val FOLDER_TILE_MIN = 150.dp
+
+/* The icon of a whole NAS takes this part of its block. */
+private const val NAS_ICON_SHARE = 0.5f
 
 /**
  * FoldersScreen() - the start screen: only the folders the user added, hidden shares included
@@ -74,7 +85,7 @@ fun FoldersScreen(vm: AppViewModel) {
     val otherNas by vm.otherNas.collectAsStateWithLifecycle()
     val host = remember { vm.savedHost() }
     val mainUser = remember { vm.savedUser() }
-    val c = Arancio.colors
+    val isGrid by vm.foldersGrid.collectAsStateWithLifecycle()
     var adding by remember { mutableStateOf(false) }
     var addingNas by remember { mutableStateOf(false) }
     var editingNas by remember { mutableStateOf<OtherNas?>(null) }
@@ -82,6 +93,9 @@ fun FoldersScreen(vm: AppViewModel) {
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             PageHeader(context = host, title = "Le mie cartelle") {
+                if (folders.isNotEmpty()) {
+                    ToolButton(if (isGrid) AppIcons.List else AppIcons.Grid, if (isGrid) "Vista elenco" else "Vista a blocchi", vm::toggleFoldersGrid)
+                }
                 if (extras.wakeOnLan) ToolButton(AppIcons.Power, "Accendi il NAS", { vm.wakeNas() })
                 ToolButton(AppIcons.Delete, "Cestino", vm::openTrash)
                 ToolButton(AppIcons.Settings, "Impostazioni", vm::openSettings)
@@ -100,25 +114,19 @@ fun FoldersScreen(vm: AppViewModel) {
                     }
                 }
             } else {
-                LazyColumn(
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = CONTENT_GAP, bottom = 96.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxSize(),
-                ) {
-                    items(folders, key = { it.fullPath }) { folder ->
-                        // reading the list of NAS here draws the card again when a NAS is renamed
-                        val nas = otherNas.find { NasShares.nasOf(folder.share) == it.id }
-                        FolderCard(
-                            folder,
-                            title = folder.name,
-                            detail = folderDetail(folder, nas),
-                            access = if (extras.showNasOnFolders && !folder.isNas) accessLine(folder, nas, host, mainUser) else null,
-                            onOpen = { vm.openSaved(folder) },
-                            onRemove = { vm.removeFolder(folder) },
-                            onEditNas = nas?.takeIf { folder.isNas }?.let { { editingNas = it } },
-                        )
-                    }
+                val card: @Composable (SavedFolder) -> Unit = { folder ->
+                    // reading the list of NAS here draws the card again when a NAS is renamed
+                    val nas = otherNas.find { NasShares.nasOf(folder.share) == it.id }
+                    val actions = FolderActions(
+                        open = { vm.openSaved(folder) },
+                        remove = { vm.removeFolder(folder) },
+                        editNas = nas?.takeIf { folder.isNas }?.let { { editingNas = it } },
+                    )
+                    val access = if (extras.showNasOnFolders && !folder.isNas) accessLine(folder, nas, host, mainUser) else null
+                    if (isGrid) FolderTile(folder, folderDetail(folder, nas), access, actions)
+                    else FolderCard(folder, folderDetail(folder, nas), access, actions)
                 }
+                FolderCollection(folders, isGrid, card)
             }
         }
         if (folders.isNotEmpty()) {
@@ -131,6 +139,25 @@ fun FoldersScreen(vm: AppViewModel) {
     }
     if (addingNas || editingNas != null) {
         NasDialog(vm, editingNas, onDismiss = { addingNas = false; editingNas = null })
+    }
+}
+
+/* The folders of the start screen, one under the other or in blocks. */
+@Composable
+private fun FolderCollection(folders: List<SavedFolder>, isGrid: Boolean, card: @Composable (SavedFolder) -> Unit) {
+    val padding = PaddingValues(start = 16.dp, end = 16.dp, top = CONTENT_GAP, bottom = 96.dp)
+    if (isGrid) {
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(FOLDER_TILE_MIN),
+            contentPadding = padding,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxSize(),
+        ) { gridItems(folders, key = { it.fullPath }) { card(it) } }
+    } else {
+        LazyColumn(contentPadding = padding, verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxSize()) {
+            items(folders, key = { it.fullPath }) { card(it) }
+        }
     }
 }
 
@@ -151,17 +178,12 @@ private fun folderDetail(folder: SavedFolder, nas: OtherNas?): String? = when {
     else -> null
 }
 
+/* What can be done with a folder of the start screen; [editNas] only for the folder of a whole other NAS. */
+private class FolderActions(val open: () -> Unit, val remove: () -> Unit, val editNas: (() -> Unit)?)
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun FolderCard(
-    folder: SavedFolder,
-    title: String,
-    detail: String?,
-    access: String?,
-    onOpen: () -> Unit,
-    onRemove: () -> Unit,
-    onEditNas: (() -> Unit)?,
-) {
+private fun FolderCard(folder: SavedFolder, detail: String?, access: String?, actions: FolderActions) {
     val c = Arancio.colors
     var menu by remember { mutableStateOf(false) }
     Row(
@@ -170,7 +192,7 @@ private fun FolderCard(
             .clip(ArancioShape.card)
             .background(c.surface)
             .border(1.dp, c.border, ArancioShape.card)
-            .combinedClickable(onClick = onOpen, onLongClick = { menu = true })
+            .combinedClickable(onClick = actions.open, onLongClick = { menu = true })
             .padding(start = 14.dp, top = 12.dp, bottom = 12.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -181,27 +203,59 @@ private fun FolderCard(
             Icon(if (folder.isNas) AppIcons.Server else AppIcons.Folder, contentDescription = null, tint = c.folder, modifier = Modifier.size(22.dp))
         }
         Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleSmall)
-            if (detail != null) {
-                Text(
-                    detail,
-                    style = ArancioType.data,
-                    color = c.textSecondary,
-                )
-            }
-            if (!access.isNullOrEmpty()) {
-                Text(access, style = MaterialTheme.typography.labelSmall, color = c.textSecondary)
+        FolderTexts(folder, detail, access, Modifier.weight(1f))
+        FolderMenu(folder, actions, menu) { menu = it }
+    }
+}
+
+/* The same folder as a block: its preview, and the texts and the menu under it. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun FolderTile(folder: SavedFolder, detail: String?, access: String?, actions: FolderActions) {
+    val c = Arancio.colors
+    var menu by remember { mutableStateOf(false) }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(ArancioShape.card)
+            .background(c.surface)
+            .border(1.dp, c.border, ArancioShape.card)
+            .combinedClickable(onClick = actions.open, onLongClick = { menu = true }),
+    ) {
+        Box(Modifier.fillMaxWidth().aspectRatio(1f).padding(8.dp), contentAlignment = Alignment.Center) {
+            if (folder.isNas) {
+                Icon(AppIcons.Server, contentDescription = null, tint = c.folder, modifier = Modifier.fillMaxSize(NAS_ICON_SHARE))
+            } else {
+                // no date is known here: what the preview shows is looked at again after a few minutes
+                FolderBlock(RemoteEntry(folder.share, folder.path, isDirectory = true, size = 0, modified = 0), Modifier.fillMaxSize())
             }
         }
-        Box {
-            ToolButton(AppIcons.More, "Azioni per $title", { menu = true })
-            ArancioMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                if (onEditNas != null) {
-                    ArancioMenuItem(AppIcons.Rename, "Modifica il collegamento") { menu = false; onEditNas() }
-                }
-                ArancioMenuItem(AppIcons.Close, "Togli dall'elenco", danger = true) { menu = false; onRemove() }
+        Row(Modifier.padding(start = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            FolderTexts(folder, detail, access, Modifier.weight(1f))
+            FolderMenu(folder, actions, menu) { menu = it }
+        }
+    }
+}
+
+@Composable
+private fun FolderTexts(folder: SavedFolder, detail: String?, access: String?, modifier: Modifier) {
+    val c = Arancio.colors
+    Column(modifier) {
+        Text(folder.name, style = MaterialTheme.typography.titleSmall)
+        if (detail != null) Text(detail, style = ArancioType.data, color = c.textSecondary)
+        if (!access.isNullOrEmpty()) Text(access, style = MaterialTheme.typography.labelSmall, color = c.textSecondary)
+    }
+}
+
+@Composable
+private fun FolderMenu(folder: SavedFolder, actions: FolderActions, isOpen: Boolean, onOpen: (Boolean) -> Unit) {
+    Box {
+        ToolButton(AppIcons.More, "Azioni per ${folder.name}", { onOpen(true) })
+        ArancioMenu(expanded = isOpen, onDismissRequest = { onOpen(false) }) {
+            actions.editNas?.let { edit ->
+                ArancioMenuItem(AppIcons.Rename, "Modifica il collegamento") { onOpen(false); edit() }
             }
+            ArancioMenuItem(AppIcons.Close, "Togli dall'elenco", danger = true) { onOpen(false); actions.remove() }
         }
     }
 }

@@ -23,6 +23,7 @@ import io.github.thamichele.smbcommander.data.AspectRatios
 import io.github.thamichele.smbcommander.data.CredentialStore
 import io.github.thamichele.smbcommander.data.EditSessionStore
 import io.github.thamichele.smbcommander.data.Extras
+import io.github.thamichele.smbcommander.data.FolderContents
 import io.github.thamichele.smbcommander.data.FolderStore
 import io.github.thamichele.smbcommander.data.MusicController
 import io.github.thamichele.smbcommander.data.NasRepository
@@ -77,6 +78,9 @@ class SmbCommanderApp : Application(), SingletonImageLoader.Factory {
         private set
     lateinit var videoFramePrefs: VideoFramePrefs
         private set
+    /** Which files show on each folder in the block view. */
+    val folderContents: FolderContents by lazy { FolderContents(repository) }
+
     /** The music player, connected to its service the first time a song is played. */
     val music: MusicController by lazy { MusicController(this) }
 

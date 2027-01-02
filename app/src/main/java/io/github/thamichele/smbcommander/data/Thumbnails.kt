@@ -24,6 +24,10 @@ import coil3.fetch.SourceFetchResult
 import coil3.request.Options
 import io.github.thamichele.smbcommander.core.RemoteEntry
 import io.github.thamichele.smbcommander.core.RemotePath
+import io.github.thamichele.smbcommander.core.cacheKey
+import io.github.thamichele.smbcommander.core.deleteStaleTemps
+import io.github.thamichele.smbcommander.core.trimCache
+import io.github.thamichele.smbcommander.core.writeCopy
 import kotlinx.coroutines.Dispatchers
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException

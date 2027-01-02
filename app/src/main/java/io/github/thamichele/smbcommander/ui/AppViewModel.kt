@@ -84,6 +84,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     )
     val browser: StateFlow<BrowserState> = _browser.asStateFlow()
 
+    /** The start screen shows its folders as blocks. */
+    private val _foldersGrid = MutableStateFlow(browserPrefs.foldersGrid)
+    val foldersGrid: StateFlow<Boolean> = _foldersGrid.asStateFlow()
+
     /* What the parts of this class share: coroutines, messages and the progress bar. */
     private val tasks = ScreenTasks(viewModelScope)
     private val deletions = NasDeletion(app, tasks)
@@ -226,6 +230,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             app.photoSorter.clear()
         }
         listingCache.clear()
+        app.folderContents.clear()
         _folders.value = emptyList()
         _otherNas.value = emptyList()
         _screen.value = Screen.Setup
@@ -752,6 +757,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * Return: nothing.
      */
     fun toggleGrid() = _browser.update { it.copy(grid = !it.grid).also { s -> browserPrefs.grid = s.grid } }
+
+    /**
+     * toggleFoldersGrid() - switches the start screen between list and blocks, and saves the choice
+     *
+     * Return: nothing.
+     */
+    fun toggleFoldersGrid() {
+        _foldersGrid.update { !it }
+        browserPrefs.foldersGrid = _foldersGrid.value
+    }
 
     // --- file operations --------------------------------------------------------------------------------------------
 

@@ -2,14 +2,14 @@
 /*
  * VideoFrames.kt - the few frames that animate the preview of a video in the lists
  *
- * Reads two or three frames of a video on the NAS (where VideoFramePlan
+ * Reads about ten frames of a video on the NAS (where VideoFramePlan
  * says), once, and keeps them in the phone's cache as small JPEGs next to
  * the thumbnails, under a size limit of their own. Only the parts of the
  * video the decoder asks for travel; nothing of the video itself is kept.
  * It does not decide when a preview is animated: that is the screen's job
  * (VideoFrameCycle.kt). The switch that turns it all off lives here too.
  *
- * Version: 1.31.3
+ * Version: 1.33.0
  */
 package io.github.thamichele.smbcommander.data
 
@@ -19,6 +19,8 @@ import android.media.MediaMetadataRetriever
 import android.os.Build
 import io.github.thamichele.smbcommander.core.RemoteEntry
 import io.github.thamichele.smbcommander.core.VideoFramePlan
+import io.github.thamichele.smbcommander.core.trimCache
+import io.github.thamichele.smbcommander.core.writeCopy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -158,20 +160,23 @@ class VideoFrames(
         repository.fs().readMedia(video.share, video.path) { retriever ->
             val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0
             val frames = ArrayList<Bitmap>(VideoFramePlan.MAX_FRAMES)
+            val option = if (VideoFramePlan.isExact(duration)) MediaMetadataRetriever.OPTION_CLOSEST
+            else MediaMetadataRetriever.OPTION_CLOSEST_SYNC
             for (at in VideoFramePlan.positions(duration)) {
                 if (!wanted()) {
                     frames.forEach { it.recycle() }
                     throw CancellationException("Anteprima non più visibile")
                 }
-                frameAt(retriever, at)?.let { frames += it }
+                val frame = frameAt(retriever, at, option) ?: continue
+                // two moments near the same key frame: shown twice it would look like a preview that got stuck
+                if (frames.lastOrNull()?.sameAs(frame) == true) frame.recycle() else frames += frame
             }
             frames.takeIf { it.isNotEmpty() }
         }
 
     /* Private: one frame near [atMs], already small where Android can do it while decoding. */
-    private fun frameAt(retriever: MediaMetadataRetriever, atMs: Long): Bitmap? {
+    private fun frameAt(retriever: MediaMetadataRetriever, atMs: Long, option: Int): Bitmap? {
         val atUs = atMs * US_PER_MS
-        val option = MediaMetadataRetriever.OPTION_CLOSEST_SYNC
         val frame = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             retriever.getScaledFrameAtTime(atUs, option, SCALED_BOX_PX, SCALED_BOX_PX)
         } else {
@@ -205,16 +210,22 @@ class VideoFrames(
      * Return: nothing.
      */
     @Synchronized
-    fun trim() = trimCache(dir, MAX_BYTES)
+    fun trim() {
+        dir.resolveSibling(OLD_FOLDER).deleteRecursively()
+        trimCache(dir, MAX_BYTES)
+    }
 
     private fun file(key: String, index: Int) = File(dir, "$key-$index.jpg")
 
     companion object {
         /** Folder of the frames inside the image cache. */
-        const val FOLDER = "frames"
+        const val FOLDER = "frames10"
 
-        /* About 30 KB a frame, three a video: the frames of about a thousand videos. */
-        private const val MAX_BYTES = 100L * 1024 * 1024
+        /* Versions up to 1.32 kept two or three frames a video here: they would pass for complete previews. */
+        private const val OLD_FOLDER = "frames"
+
+        /* About 30 KB a frame, ten a video: the frames of about seven hundred videos. */
+        private const val MAX_BYTES = 200L * 1024 * 1024
         private const val MAX_AT_ONCE = 2
         private const val JPEG_QUALITY = 75
         private const val TRIM_EVERY = 25
