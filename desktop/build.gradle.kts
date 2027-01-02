@@ -41,6 +41,7 @@ dependencies {
     implementation(compose.desktop.currentOs)
     implementation(libs.compose.desktop.material3)
     implementation(libs.kotlinx.coroutines.swing)
+    implementation(libs.jna)
     runtimeOnly(libs.slf4j.nop)
     testImplementation(libs.junit)
 }
