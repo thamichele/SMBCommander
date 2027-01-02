@@ -3,6 +3,10 @@
 Storia delle versioni di SMBCommander, la più recente in alto. Le versioni fino alla 1.19.0 sono descritte nelle
 [release su GitHub](https://github.com/thamichele/SMBCommander/releases).
 
+## 1.34.1 — 2027-01-02
+- Aggiunto: l'app per PC Linux mostra la sua versione in basso a sinistra
+- L'app Android non cambia
+
 ## 1.34.0 — 2027-01-02
 **Lettori integrati nell'app per PC Linux**, come su Android
 - Aggiunto: i video si guardano dentro l'app, letti dal NAS senza scaricarli, con schermo intero, formato e volume

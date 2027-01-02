@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
@@ -54,27 +55,41 @@ fun SetupScreen(model: AppModel) {
     var isRemembered by remember { mutableStateOf(true) }
     val connect = { model.connect(host, username, password, domain, isRemembered) }
 
-    Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), Alignment.Center) {
-        Column(Modifier.widthIn(max = 420.dp).fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
-            Text(Config.APP_NAME, style = MaterialTheme.typography.headlineMedium)
-            Text("Collegati al NAS della tua rete di casa.", color = LocalPalette.current.textSecondary)
-            Field("Indirizzo del NAS", host, { host = it }, connect)
-            Field("Utente", username, { username = it }, connect)
-            Field("Password", password, { password = it }, connect, isSecret = true)
-            Field("Dominio (di solito vuoto)", domain, { domain = it }, connect)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(isRemembered, { isRemembered = it })
-                Text("Ricorda la password nel portachiavi del PC")
-            }
-            model.connectError?.let { Text(it, color = LocalPalette.current.danger) }
-            Button(connect, Modifier.fillMaxWidth(), enabled = !model.isConnecting) {
-                Text(if (model.isConnecting) "Collegamento…" else "Collega")
-            }
-            if (saved.host.isNotEmpty()) {
-                TextButton({ model.dialog = Dialog.Forget }, enabled = !model.isConnecting) { Text("Dimentica questo NAS") }
+    Column(Modifier.fillMaxSize()) {
+        Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), Alignment.Center) {
+            Column(Modifier.widthIn(max = 420.dp).fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
+                Text(Config.APP_NAME, style = MaterialTheme.typography.headlineMedium)
+                Text("Collegati al NAS della tua rete di casa.", color = LocalPalette.current.textSecondary)
+                Field("Indirizzo del NAS", host, { host = it }, connect)
+                Field("Utente", username, { username = it }, connect)
+                Field("Password", password, { password = it }, connect, isSecret = true)
+                Field("Dominio (di solito vuoto)", domain, { domain = it }, connect)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(isRemembered, { isRemembered = it })
+                    Text("Ricorda la password nel portachiavi del PC")
+                }
+                model.connectError?.let { Text(it, color = LocalPalette.current.danger) }
+                Button(connect, Modifier.fillMaxWidth(), enabled = !model.isConnecting) {
+                    Text(if (model.isConnecting) "Collegamento…" else "Collega")
+                }
+                if (saved.host.isNotEmpty()) {
+                    TextButton({ model.dialog = Dialog.Forget }, enabled = !model.isConnecting) { Text("Dimentica questo NAS") }
+                }
             }
         }
+        VersionLabel(Modifier.padding(16.dp))
     }
+}
+
+/**
+ * VersionLabel() - the version of the app, at the bottom left of the window
+ * @param modifier its place
+ *
+ * Return: nothing.
+ */
+@Composable
+internal fun VersionLabel(modifier: Modifier = Modifier) {
+    Text("Versione ${Config.version}", modifier, style = MaterialTheme.typography.bodyMedium)
 }
 
 @Composable
