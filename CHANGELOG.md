@@ -3,6 +3,11 @@
 Storia delle versioni di SMBCommander, la più recente in alto. Le versioni fino alla 1.19.0 sono descritte nelle
 [release su GitHub](https://github.com/thamichele/SMBCommander/releases).
 
+## 1.34.2 — 2027-01-02
+- Corretto: su Debian e Ubuntu il componente che apre le foto HEIC dei telefoni si installa sempre insieme all'app,
+  anche dove i pacchetti consigliati sono disattivati
+- L'app Android non cambia
+
 ## 1.34.1 — 2027-01-02
 - Aggiunto: l'app per PC Linux mostra la sua versione in basso a sinistra
 - L'app Android non cambia
