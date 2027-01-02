@@ -12,9 +12,10 @@ arch=('x86_64')
 url='https://github.com/thamichele/SMBCommander'
 license=('LicenseRef-Proprietary')
 # the libraries are those the window (Skia, AWT) loads, and without any font it does not open; secret-tool, in
-# libsecret, keeps the password in the keyring; mpv brings libmpv, which plays videos and music inside the app
+# libsecret, keeps the password in the keyring; mpv brings libmpv, which plays videos and music inside the app,
+# and libheif opens the photos of recent phones
 depends=('glibc' 'libgcc' 'libstdc++' 'libglvnd' 'fontconfig' 'ttf-font' 'libx11' 'libxext' 'libxi' 'libxrender'
-         'libxtst' 'xdg-utils' 'libsecret' 'mpv')
+         'libxtst' 'xdg-utils' 'libsecret' 'mpv' 'libheif')
 # the app brings its own Java: stripping it or packing debug files only makes it break or grow
 options=('!strip' '!debug')
 

@@ -68,7 +68,7 @@ object VideoFrames {
     fun first(fs: NasFileSystem, entry: RemoteEntry, maxSidePx: Int): Bitmap =
         open(fs, entry, maxSidePx) { it.take() }
 
-    /* By hand, as libmpv leaves at zero the byte Java reads as "transparent". */
+    /* A copy in the memory of Java: that of the bitmap is freed right after. */
     private fun copyOf(bitmap: Bitmap): BufferedImage {
         val bytes = checkNotNull(bitmap.readPixels()) { "Memoria esaurita" }
         val copy = BufferedImage(bitmap.width, bitmap.height, BufferedImage.TYPE_INT_RGB)

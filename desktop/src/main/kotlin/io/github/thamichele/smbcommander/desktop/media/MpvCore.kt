@@ -131,6 +131,8 @@ internal class MpvCore(private val lib: LibMpv, options: Map<String, String>) {
         val to = Pointer(checkNotNull(bitmap.peekPixels()).addr)
         for (y in 0L until height) {
             from.read(y * stride, row, 0, row.size)
+            // libmpv leaves the fourth byte at zero, and Java and Compose read it as "transparent"
+            for (i in ALPHA_OFFSET until row.size step bitmap.bytesPerPixel) row[i] = OPAQUE
             to.write(y * bitmap.rowBytes, row, 0, row.size)
         }
         return bitmap
@@ -260,6 +262,10 @@ private const val PARAM_DATA_OFFSET = 8L
 internal fun newCanvasBitmap(width: Int, height: Int): Bitmap = Bitmap().apply {
     check(allocPixels(ImageInfo(width, height, ColorType.BGRA_8888, ColorAlphaType.OPAQUE))) { "Memoria esaurita" }
 }
+
+/* The last byte of a pixel of four. */
+private const val ALPHA_OFFSET = 3
+private const val OPAQUE = 0xFF.toByte()
 
 /* From mpv/client.h. */
 private const val NODE_BYTES = 16L

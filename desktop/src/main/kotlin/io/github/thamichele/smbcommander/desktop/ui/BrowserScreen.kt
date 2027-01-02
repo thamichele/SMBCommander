@@ -73,6 +73,7 @@ fun BrowserScreen(model: AppModel, searchFocus: FocusRequester, onUpload: () -> 
             }
             Column(Modifier.weight(1f)) { FileList(model, onDownload) }
             if (model.jobs.list.isNotEmpty()) JobList(model)
+            MusicBar(model.media)
         }
     }
 }
@@ -182,7 +183,7 @@ private fun SearchField(model: AppModel, focus: FocusRequester) {
 }
 
 @Composable
-private fun JobList(model: AppModel) {
+internal fun JobList(model: AppModel) {
     HorizontalDivider()
     LazyColumn(Modifier.fillMaxWidth().heightIn(max = 180.dp).background(LocalPalette.current.raised)) {
         items(model.jobs.list) { JobRow(model, it) }

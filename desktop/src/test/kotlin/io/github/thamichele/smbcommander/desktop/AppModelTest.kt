@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Proprietary
 /*
- * AppModelTest.kt - tests of what the window shows right after the sign-in
+ * AppModelTest.kt - tests of what the window shows after the sign-in, and of how files open
  */
 package io.github.thamichele.smbcommander.desktop
 
@@ -20,6 +20,9 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 class AppModelTest {
     @get:Rule
@@ -31,9 +34,12 @@ class AppModelTest {
     @After
     fun tearDown() = scope.cancel()
 
+    /* The files handed to the programs of the PC. */
+    private val launched = CopyOnWriteArrayList<File>()
+
     private fun signIn(nas: MemoryNas): AppModel {
         val store = SettingsStore(File(temp.root, "config"))
-        val model = AppModel(scope, store, Keyring("nessuno"), temp.newFolder(), openFs = { nas to "id" }, cacheDir = File(temp.root, "cache"))
+        val model = AppModel(scope, store, Keyring("nessuno"), temp.newFolder(), openFs = { nas to "id" }, launchFile = { launched += it }, cacheDir = File(temp.root, "cache"))
         model.connect("nas", "michele", "segreto", "", remember = false)
         waitFor { model.isConnected && !model.isConnecting }
         return model
@@ -88,5 +94,69 @@ class AppModelTest {
         assertEquals(Folder("Backup$", "vecchi"), Folder.parse("""\\\\Backup$\\vecchi"""))
         assertEquals(Folder("Foto", ""), Folder.parse("smb://nas/Foto/"))
         assertEquals(null, Folder.parse(" / "))
+    }
+
+    private fun open(model: AppModel, name: String) = model.open(model.rows.first { it.name == name })
+
+    private fun folderWith(vararg files: String): Pair<MemoryNas, AppModel> {
+        val nas = nas("Casa")
+        files.forEach { nas.file("Casa", it).writeText("prova") }
+        val model = signIn(nas)
+        model.addFolder("Casa")
+        waitFor { model.rows.size == files.size }
+        return nas to model
+    }
+
+    @Test
+    fun `a photo opens in the app, with the other photos of the list in order`() {
+        val (_, model) = folderWith("10.jpg", "9.jpg", "note.txt", "1.png")
+        open(model, "9.jpg")
+        assertEquals(listOf("1.png", "9.jpg", "10.jpg"), model.media.pages.map { it.name })
+        assertEquals("9.jpg", model.media.viewed?.name)
+        assertTrue(model.isCovered)
+        model.media.turn(5)
+        assertEquals("9.jpg", model.media.viewed?.name)
+        model.discardViewed()
+        assertEquals("10.jpg", model.media.viewed?.name)
+        waitFor { model.rows.none { it.name == "9.jpg" } }
+        model.media.closeViewer()
+        assertEquals(emptyList<File>(), launched)
+    }
+
+    @Test
+    fun `documents open outside, and so does a photo when asked`() {
+        val (_, model) = folderWith("foto.jpg", "note.txt")
+        open(model, "note.txt")
+        waitFor { launched.size == 1 }
+        model.openOutside(model.rows.first { it.name == "foto.jpg" })
+        waitFor { launched.size == 2 }
+        assertEquals(listOf("note.txt", "foto.jpg"), launched.map { it.name })
+        assertEquals(null, model.media.viewed)
+    }
+
+    @Test
+    fun `a zip opens as a folder, and its files open or are extracted next to it`() {
+        val (nas, model) = folderWith("a.zip")
+        ZipOutputStream(nas.file("Casa", "a.zip").outputStream()).use { zip ->
+            for ((name, text) in listOf("dentro/b.txt" to "due", "c.txt" to "tre", "avvia.desktop" to "no")) {
+                zip.putNextEntry(ZipEntry(name))
+                zip.write(text.toByteArray())
+            }
+        }
+        open(model, "a.zip")
+        waitFor { model.archive.items.size == 3 }
+        assertEquals(listOf("dentro", "avvia.desktop", "c.txt"), model.archive.items.map { it.name })
+        model.openFromArchive(model.archive.items[1])
+        model.openFromArchive(model.archive.items[2])
+        waitFor { launched.size == 1 }
+        assertEquals("tre", launched.single().readText())
+        model.extractFromArchive(null)
+        waitFor { nas.file("Casa", "a/dentro/b.txt").exists() && !model.jobs.isRunning }
+        assertEquals("due", nas.file("Casa", "a/dentro/b.txt").readText())
+        assertEquals(0, nas.openFiles.get())
+        model.archive.show("dentro")
+        model.archive.up()
+        model.archive.up()
+        assertEquals(null, model.archive.entry)
     }
 }

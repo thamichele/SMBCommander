@@ -142,6 +142,8 @@ internal fun EntryArea(model: AppModel, entry: RemoteEntry, onDownload: () -> Un
 
 private fun menuOf(model: AppModel, entry: RemoteEntry, onDownload: () -> Unit): List<ContextMenuItem> = listOfNotNull(
     ContextMenuItem("Apri") { model.open(entry) },
+    ContextMenuItem("Apri con app di sistema") { model.openOutside(entry) }
+        .takeIf { !entry.isDirectory && model.selected.size == 1 },
     ContextMenuItem("Scarica…", onDownload),
     ContextMenuItem("Copia") { model.copySelection(isMove = false) },
     ContextMenuItem("Taglia") { model.copySelection(isMove = true) },
