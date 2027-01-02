@@ -66,31 +66,36 @@ jobs:
       - name: Test and build the Linux app
         run: ./gradlew --no-daemon :desktop:test :desktop:createDistributable
 
-      - name: Make the Debian package
-        run: packaging/linux/build-deb.sh
+      # gpgsm reads the keystore that signs the repositories, apt-utils makes the index of apt
+      - name: Install the packaging tools
+        run: sudo apt-get update -q && sudo apt-get install -qy gpgsm apt-utils
 
-      # makepkg refuses to run as root
-      - name: Make the Arch package
+      - name: Make the packages and their repositories
         run: |
-          docker run --rm -v "$PWD:/repo" archlinux:latest bash -euc '
-            pacman -Syu --noconfirm --needed base-devel
-            useradd -m builder
-            cp -r /repo /home/builder/repo && chown -R builder /home/builder/repo
-            cd /home/builder/repo/packaging/linux
-            su builder -c "makepkg --nodeps"
-            install -m644 smbcommander-*-x86_64.pkg.tar.zst /repo/packaging/linux/out/smbcommander-linux-x86_64.pkg.tar.zst
-          '
+          packaging/linux/build-deb.sh
+          packaging/linux/build-apt-repo.sh
+          docker run --rm -v "$PWD:/repo" archlinux:latest bash /repo/packaging/linux/build-arch.sh
 
-      # with the commands of the README, on a clean system: the packages must bring every library they need
-      - name: Install and start on Debian and Arch
+      # on clean systems, with the very commands of the release notes: the release job signs with the real key, here
+      # a throwaway one signs a copy served from this machine
+      - name: Update from the repository and start, on Debian and Arch
+        env:
+          RELEASE_KEYSTORE_PASSWORD: only-for-this-test
         run: |
-          docker run --rm -v "$PWD/packaging/linux:/pkg:ro" debian:stable bash -euc '
-            apt-get update -q && apt-get install -qy /pkg/out/smbcommander-linux-amd64.deb xvfb xauth x11-utils
-            bash /pkg/smoke-test.sh'
-          docker run --rm -v "$PWD/packaging/linux:/pkg:ro" archlinux:latest bash -euc '
-            pacman -Syu --noconfirm xorg-server-xvfb xorg-xauth xorg-xwininfo
-            pacman -U --noconfirm /pkg/out/smbcommander-linux-x86_64.pkg.tar.zst
-            bash /pkg/smoke-test.sh'
+          cp -r packaging/linux "$RUNNER_TEMP/linux"
+          keytool -genkeypair -keystore "$RUNNER_TEMP/test.p12" -storetype pkcs12 -storepass:env RELEASE_KEYSTORE_PASSWORD \
+            -alias repo -keyalg RSA -keysize 4096 -dname CN=test
+          packaging/linux/sign-repo.sh "$RUNNER_TEMP/linux/out" "$RUNNER_TEMP/test.p12" | tee "$RUNNER_TEMP/sign.log"
+          KEY=$(sed -n 's/^Impronta della chiave: //p' "$RUNNER_TEMP/sign.log")
+          python3 -m http.server 8123 --bind 127.0.0.1 --directory "$RUNNER_TEMP/linux/out" &
+          docker run --rm --network host -v "$RUNNER_TEMP/linux:/pkg:ro" debian:stable bash -euc "
+            apt-get update -q && apt-get install -qy sudo xvfb xauth x11-utils
+            bash /pkg/repo-test.sh Debian http://127.0.0.1:8123 $KEY"
+          docker run --rm --network host -v "$RUNNER_TEMP/linux:/pkg:ro" archlinux:latest bash -euc "
+            pacman -Syu --noconfirm sudo xorg-server-xvfb xorg-xauth xorg-xwininfo
+            pacman-key --init
+            bash /pkg/repo-test.sh Arch http://127.0.0.1:8123 $KEY"
+          kill %1
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -155,6 +160,7 @@ jobs:
       - name: Create GitHub release
         if: steps.secrets.outputs.ready == 'true'
         env:
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
           GH_TOKEN: ${{ github.token }}
         run: |
           # a re-run of this same commit after a later step failed (e.g. a GitHub error on the push below)
@@ -168,9 +174,10 @@ jobs:
             fi
           fi
           gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name smbcommander-linux --dir "$RUNNER_TEMP/linux"
-          gh release create "v$VERSION" "$RUNNER_TEMP/SMBCommander-$VERSION.apk" \
-            "$RUNNER_TEMP/linux/smbcommander-linux-amd64.deb" \
-            "$RUNNER_TEMP/linux/smbcommander-linux-x86_64.pkg.tar.zst" \
+          # the release itself is the repository of pacman and apt, always at releases/latest/download
+          sudo apt-get update -q && sudo apt-get install -qy gpgsm
+          packaging/linux/sign-repo.sh "$RUNNER_TEMP/linux" "$RUNNER_TEMP/release.p12" 36D6C8D8F7694FB7C39880067BB4BF995A49B6A4
+          gh release create "v$VERSION" "$RUNNER_TEMP/SMBCommander-$VERSION.apk" "$RUNNER_TEMP"/linux/* \
             --title "SMBCommander $VERSION" \
             --notes-file packaging/linux/release-notes.md
 

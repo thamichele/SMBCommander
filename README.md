@@ -184,26 +184,35 @@ quella vera e senza accesso ai suoi dati. Per l'uso quotidiano installa la versi
 
 ### PC Linux
 
-Ogni release contiene anche i pacchetti per PC a 64 bit. Gli stessi comandi installano e aggiornano.
-
-**Arch Linux**
-
-```bash
-curl -fLO https://github.com/thamichele/SMBCommander/releases/latest/download/smbcommander-linux-x86_64.pkg.tar.zst
-sudo pacman -U smbcommander-linux-x86_64.pkg.tar.zst
-```
+SMBCommander ha un suo repository per apt e uno per pacman, per PC a 64 bit. Questi comandi si danno una volta sola: poi
+l'app si aggiorna insieme al sistema, con `sudo apt upgrade` o `sudo pacman -Syu`.
 
 **Debian e Ubuntu**
 
 ```bash
-curl -fLO https://github.com/thamichele/SMBCommander/releases/latest/download/smbcommander-linux-amd64.deb
-sudo apt install ./smbcommander-linux-amd64.deb
+sudo apt install -y curl
+sudo mkdir -p /etc/apt/keyrings
+curl -fsSL https://github.com/thamichele/SMBCommander/releases/latest/download/smbcommander.asc | sudo tee /etc/apt/keyrings/smbcommander.asc > /dev/null
+echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/smbcommander.asc] https://github.com/thamichele/SMBCommander/releases/latest/download /" | sudo tee /etc/apt/sources.list.d/smbcommander.list
+sudo apt update
+sudo apt install -y smbcommander
 ```
 
-Si disinstalla con `sudo pacman -R smbcommander` o `sudo apt remove smbcommander`. Java non serve: è nel pacchetto.
+**Arch Linux**
+
+```bash
+curl -fsSL https://github.com/thamichele/SMBCommander/releases/latest/download/smbcommander.asc | sudo pacman-key --add /dev/stdin
+sudo pacman-key --lsign-key 36D6C8D8F7694FB7C39880067BB4BF995A49B6A4
+printf '\n[smbcommander]\nServer = https://github.com/thamichele/SMBCommander/releases/latest/download\n' | sudo tee -a /etc/pacman.conf
+sudo pacman -Syu smbcommander
+```
+
+Si disinstalla con `sudo apt remove smbcommander` o `sudo pacman -R smbcommander`. Java non serve: è nel pacchetto. I
+pacchetti si possono anche scaricare a mano dall'[ultima release](https://github.com/thamichele/SMBCommander/releases/latest).
 
 L'app per PC usa lo stesso motore SMB di quella Android, con le stesse verifiche su ogni trasferimento e lo stesso
-cestino. Sfoglia, cerca, carica (anche trascinando i file nella finestra), scarica, copia, sposta, rinomina. Un doppio
+cestino. Il NAS è la base, ma si vedono e si caricano solo le cartelle che aggiungi tu, anche nascoste o sottocartelle
+(`Multimedia/Foto`). Sfoglia, cerca, carica (anche trascinando i file nella finestra), scarica, copia, sposta, rinomina. Un doppio
 clic apre il file con il programma del PC, e a ogni salvataggio la modifica torna sul NAS mentre SMBCommander è aperta;
 ciò che salvi dopo averla chiusa parte al prossimo avvio. La password resta nel portachiavi del desktop (GNOME Keyring,
 KWallet o simili); senza portachiavi viene chiesta a ogni avvio. Galleria, backup delle foto, lettore musicale, archivi
@@ -223,7 +232,8 @@ o modifica, la maggiore quando l'app raggiunge una nuova maturità. Ogni build d
 - Modulo `core`: logica SMB e di sincronizzazione in Kotlin puro, con test (`./gradlew :core:test`).
 - Modulo `app`: interfaccia Android.
 - Modulo `desktop`: app per PC Linux in Compose Multiplatform (`./gradlew :desktop:run`); i pacchetti si fanno con gli
-  script di `packaging/linux`.
+  script di `packaging/linux`. I file della release sono essi stessi il repository di apt e pacman, firmato con la chiave
+  del repository F-Droid.
 - Rilascio: a ogni push su `main` GitHub Actions compila l'APK firmato e i pacchetti Linux, crea la release e aggiorna il repository
   F-Droid (ramo `fdroid`). La chiave di firma non è nel repository: arriva dai secret `RELEASE_KEYSTORE_BASE64` e
   `RELEASE_KEYSTORE_PASSWORD`.

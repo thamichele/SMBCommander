@@ -3,8 +3,7 @@
 #
 # build-deb.sh - makes the Debian and Ubuntu package
 #
-# Needs the folder made by "./gradlew :desktop:createDistributable". Writes
-# packaging/linux/out/smbcommander-linux-amd64.deb: the name has no version, so the install commands never change.
+# Needs the folder made by "./gradlew :desktop:createDistributable". Writes into packaging/linux/out.
 set -euo pipefail
 
 here=$(dirname "$(readlink -f "$0")")
@@ -31,4 +30,4 @@ Description: File manager per il NAS di casa
  Gestisce i file di un NAS o di un computer che condivide cartelle via SMB 2/3,
  con trasferimenti verificati, cestino e modifica sicura dei file.
 CONTROL
-dpkg-deb --root-owner-group -Zxz --build "$root" "$here/out/smbcommander-linux-amd64.deb"
+dpkg-deb --root-owner-group -Zxz --build "$root" "$here/out/smbcommander_${version}_amd64.deb"
