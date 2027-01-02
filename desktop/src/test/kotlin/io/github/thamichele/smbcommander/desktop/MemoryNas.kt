@@ -6,6 +6,9 @@
  */
 package io.github.thamichele.smbcommander.desktop
 
+import com.hierynomus.mserref.NtStatus
+import com.hierynomus.mssmb2.SMB2MessageCommandCode
+import com.hierynomus.mssmb2.SMBApiException
 import io.github.thamichele.smbcommander.core.NasException
 import io.github.thamichele.smbcommander.core.NasFileSystem
 import io.github.thamichele.smbcommander.core.Progress
@@ -21,6 +24,12 @@ class MemoryNas(val root: File) : NasFileSystem {
     /** Set to make every upload fail, as when the network drops. */
     var isOffline = false
 
+    /** Shares the user may not open, as a NAS answers after a good sign-in. */
+    var forbidden = emptySet<String>()
+
+    /** The folders read so far. */
+    val listed = mutableListOf<String>()
+
     fun file(share: String, path: String) = File(File(root, share), path)
 
     private fun entry(share: String, path: String): RemoteEntry {
@@ -29,8 +38,13 @@ class MemoryNas(val root: File) : NasFileSystem {
     }
 
     override fun listShares() = root.list().orEmpty().sorted()
-    override fun list(share: String, path: String) =
-        file(share, path).list()?.map { entry(share, RemotePath.child(path, it)) } ?: throw NasException("non c'è")
+    override fun list(share: String, path: String): List<RemoteEntry> {
+        if (share in forbidden) {
+            throw SMBApiException(NtStatus.STATUS_ACCESS_DENIED.value, SMB2MessageCommandCode.SMB2_TREE_CONNECT, "no", null)
+        }
+        listed += "$share/$path"
+        return file(share, path).list()?.map { entry(share, RemotePath.child(path, it)) } ?: throw NasException("non c'è")
+    }
     override fun stat(share: String, path: String) = if (file(share, path).exists()) entry(share, path) else null
     override fun openRead(share: String, path: String): InputStream = file(share, path).inputStream()
     override fun download(share: String, path: String, out: OutputStream, progress: Progress) {

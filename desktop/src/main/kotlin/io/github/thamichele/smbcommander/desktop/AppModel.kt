@@ -17,18 +17,21 @@ import io.github.thamichele.smbcommander.core.FileTrash
 import io.github.thamichele.smbcommander.core.FolderScan
 import io.github.thamichele.smbcommander.core.NasFileSystem
 import io.github.thamichele.smbcommander.core.NasServer
+import io.github.thamichele.smbcommander.core.NasShares
 import io.github.thamichele.smbcommander.core.RemoteEntry
 import io.github.thamichele.smbcommander.core.RemotePath
 import io.github.thamichele.smbcommander.core.SmbNasFileSystem
 import io.github.thamichele.smbcommander.core.TransferLog
 import io.github.thamichele.smbcommander.core.Transfers
 import io.github.thamichele.smbcommander.desktop.data.EditSessions
+import io.github.thamichele.smbcommander.desktop.data.Folder
 import io.github.thamichele.smbcommander.desktop.data.Keyring
 import io.github.thamichele.smbcommander.desktop.data.LocalTransfers
 import io.github.thamichele.smbcommander.desktop.data.PrivateFiles
 import io.github.thamichele.smbcommander.desktop.data.Settings
 import io.github.thamichele.smbcommander.desktop.data.SettingsStore
 import io.github.thamichele.smbcommander.desktop.data.cleanEnvironment
+import io.github.thamichele.smbcommander.desktop.data.isAccessDenied
 import io.github.thamichele.smbcommander.desktop.data.readable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -54,7 +57,8 @@ data class Notice(val text: String, val undo: (() -> Unit)? = null)
 /** The window open over the list, if any. */
 sealed interface Dialog {
     data object NewFolder : Dialog
-    data object AddShare : Dialog
+    /** [suggestions] are the shares the NAS announces and the user has not added. */
+    data class AddFolder(val suggestions: List<String>) : Dialog
     data object Forget : Dialog
     data class Rename(val entry: RemoteEntry) : Dialog
     /** Names already taken at the destination: [go] runs with what the user chose. */
@@ -87,10 +91,13 @@ class AppModel(
     var connectError by mutableStateOf<String?>(null)
         private set
 
-    var shares by mutableStateOf<List<String>>(emptyList())
+    /** The folders the user added: the only ones shown and read. */
+    val folders: List<Folder> get() = settings.folders
+
+    /** The one of [folders] being shown, or null before the first is added. */
+    var folder by mutableStateOf<Folder?>(null)
         private set
-    var share by mutableStateOf<String?>(null)
-        private set
+    private val share: String? get() = folder?.share
     var path by mutableStateOf("")
         private set
     var space by mutableStateOf<DiskSpace?>(null)
@@ -116,7 +123,7 @@ class AppModel(
     var dialog by mutableStateOf<Dialog?>(null)
     var notice by mutableStateOf<Notice?>(null)
     val jobs = Jobs(scope)
-    private val history = mutableStateListOf<Pair<String, String>>()
+    private val history = mutableStateListOf<Pair<Folder, String>>()
     val canGoBack: Boolean get() = history.isNotEmpty()
 
     private var loading: Job? = null
@@ -179,7 +186,7 @@ class AppModel(
                 saveSettings(
                     settings.copy(
                         host = address, username = user, domain = domain.trim(), serverId = id,
-                        hiddenShares = if (isOther) emptyList() else settings.hiddenShares,
+                        folders = if (isOther) emptyList() else settings.folders,
                     )
                 )
                 edits = io { openEdits(id) }
@@ -187,7 +194,7 @@ class AppModel(
                 if (remember && !io { keyring.save(address, user, password) }) {
                     notice = Notice("Nessun portachiavi disponibile: la password andrà riscritta al prossimo avvio")
                 }
-                loadShares()
+                folders.firstOrNull()?.let(::openFolder)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -227,8 +234,7 @@ class AppModel(
         val old = fs
         fs = null
         loading?.cancel()
-        shares = emptyList()
-        share = null
+        folder = null
         entries = emptyList()
         found = null
         clip = null
@@ -269,47 +275,96 @@ class AppModel(
         }
     }
 
-    private suspend fun loadShares() {
-        val nas = fs ?: return
-        shares = try {
-            (io { nas.listShares() } + settings.hiddenShares).distinctBy { it.lowercase() }
+    /* Why [where] does not open. Right sign-in and a forbidden folder are easily taken for a wrong password. */
+    private fun whyNotOpened(e: Exception, where: String): String =
+        if (!e.isAccessDenied()) e.readable()
+        else "L'accesso al NAS è riuscito, ma l'utente «${settings.username}» non ha il permesso di aprire «$where». " +
+            "Scegli un'altra cartella, o dai il permesso dalle impostazioni del NAS."
+
+    /**
+     * addFolder() - adds a folder once it really opened, and shows it
+     * @param input what the user typed or picked, such as "Multimedia/Foto" or "Backup$"
+     *
+     * Return: nothing.
+     */
+    fun addFolder(input: String) = act { nas ->
+        val typed = Folder.parse(input) ?: return@act
+        try {
+            io { nas.list(typed.share, typed.path) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            // some NAS refuse to list the shares: those added by name still open
-            notice = Notice("Il NAS non elenca le sue cartelle (${e.readable()}): aggiungile per nome")
-            settings.hiddenShares
+            notice = Notice("Non aggiunta: ${whyNotOpened(e, typed.shown)}")
+            return@act
         }
-        if (share == null) shares.firstOrNull()?.let { go(it, "") }
+        val known = folders.firstOrNull { it.fullPath.equals(typed.fullPath, ignoreCase = true) }
+        if (known == null) saveSettings(settings.copy(folders = folders + typed))
+        openFolder(known ?: typed)
     }
 
     /**
-     * addShare() - adds a share the NAS does not announce, if it opens
-     * @param name its name
+     * removeFolder() - takes a folder off the list; nothing changes on the NAS
+     * @param gone the folder
      *
      * Return: nothing.
      */
-    fun addShare(name: String) = act {
-        val wanted = name.trim()
-        io { it.list(wanted, "") }
-        if (shares.none { s -> s.equals(wanted, ignoreCase = true) }) {
-            shares = shares + wanted
-            saveSettings(settings.copy(hiddenShares = settings.hiddenShares + wanted))
-        }
-        go(wanted, "")
+    fun removeFolder(gone: Folder) {
+        history.removeAll { it.first == gone }
+        val left = folders - gone
+        scope.launch { saveSettings(settings.copy(folders = left)) }
+        if (folder != gone) return
+        val next = left.firstOrNull()
+        if (next != null) return show(next, next.path)
+        loading?.cancel()
+        folder = null
+        path = ""
+        entries = emptyList()
+        found = null
+        isLoading = false
+        loadError = null
+        space = null
+        clearSelection()
     }
 
     /**
-     * go() - opens a folder
-     * @param toShare the share
-     * @param toPath the folder inside it
+     * askFolder() - opens the window that adds a folder, with the names the NAS announces as shortcuts
+     *
+     * Only names: nothing inside those shares is read. A NAS that does not tell them leaves just the text field.
      *
      * Return: nothing.
      */
-    fun go(toShare: String, toPath: String) {
-        val here = share
-        if (here != null && (here != toShare || path != toPath)) history += here to path
-        show(toShare, toPath)
+    fun askFolder() {
+        dialog = Dialog.AddFolder(emptyList())
+        val nas = fs ?: return
+        scope.launch {
+            val names = io { runCatching { nas.listShares() }.getOrDefault(emptyList()) }
+            val new = names.filter { name -> folders.none { it.fullPath.equals(name, ignoreCase = true) } }
+            if (dialog is Dialog.AddFolder) dialog = Dialog.AddFolder(new)
+        }
+    }
+
+    /**
+     * openFolder() - shows one of the folders of the user
+     * @param wanted the folder
+     *
+     * Return: nothing.
+     */
+    fun openFolder(wanted: Folder) = go(wanted, wanted.path)
+
+    /**
+     * go() - opens a folder inside the one of the user being shown
+     * @param toPath its path in the share
+     *
+     * Return: nothing.
+     */
+    fun go(toPath: String) {
+        folder?.let { go(it, toPath) }
+    }
+
+    private fun go(to: Folder, toPath: String) {
+        val here = folder
+        if (here != null && (here != to || path != toPath)) history += here to path
+        show(to, toPath)
     }
 
     /**
@@ -319,22 +374,22 @@ class AppModel(
      */
     fun back() {
         if (found != null) return search("")
-        val (toShare, toPath) = history.removeLastOrNull() ?: return
-        show(toShare, toPath)
+        val (to, toPath) = history.removeLastOrNull() ?: return
+        show(to, toPath)
     }
 
     /**
-     * up() - goes to the folder that holds this one
+     * up() - goes to the folder that holds this one, never above the one the user added
      *
      * Return: nothing.
      */
     fun up() {
-        share?.let { if (path.isNotEmpty()) go(it, RemotePath.parent(path)) }
+        folder?.let { if (path != it.path) go(RemotePath.parent(path)) }
     }
 
-    private fun show(toShare: String, toPath: String) {
-        val isOtherShare = share != toShare
-        share = toShare
+    private fun show(to: Folder, toPath: String) {
+        val isOtherShare = share != to.share
+        folder = to
         path = toPath
         entries = emptyList()
         filter = ""
@@ -345,17 +400,17 @@ class AppModel(
     }
 
     /**
-     * reload() - reads the folder shown again, or the shares when none could be opened yet
+     * reload() - reads the folder shown again
      *
      * Return: nothing.
      */
     fun reload() {
         val nas = fs ?: return
-        val here = share ?: return act { loadShares() }
+        val here = share ?: return
         val dir = path
         loading?.cancel()
         found = null
-        loading = load {
+        loading = load({ whyNotOpened(it, NasShares.display(here, dir)) }) {
             val listed = io { nas.list(here, dir) }
             entries = listed
             selected = selected intersect listed.mapTo(HashSet()) { it.path }
@@ -404,7 +459,7 @@ class AppModel(
     }
 
     /* Runs one reading of the list: the spinner and the error belong to the last one started. */
-    private fun load(block: suspend () -> Unit): Job {
+    private fun load(why: (Exception) -> String = { it.readable() }, block: suspend () -> Unit): Job {
         isLoading = true
         loadError = null
         lateinit var job: Job
@@ -414,7 +469,7 @@ class AppModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (loading === job) loadError = e.readable()
+                if (loading === job) loadError = why(e)
             } finally {
                 if (loading === job) isLoading = false
             }
@@ -473,7 +528,7 @@ class AppModel(
      * Return: nothing.
      */
     fun open(entry: RemoteEntry) {
-        if (entry.isDirectory) return go(entry.share, entry.path)
+        if (entry.isDirectory) return go(entry.path)
         // the desktop would run it instead of showing it, and it comes from the network
         if (entry.extension == "desktop") {
             notice = Notice("Un file .desktop avvia un programma: scaricalo e aprilo tu, se ti fidi")

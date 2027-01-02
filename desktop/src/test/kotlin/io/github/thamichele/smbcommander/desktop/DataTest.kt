@@ -8,6 +8,7 @@ import io.github.thamichele.smbcommander.core.Conflict
 import io.github.thamichele.smbcommander.core.TransferLog
 import io.github.thamichele.smbcommander.core.Transfers
 import io.github.thamichele.smbcommander.desktop.data.EditSessions
+import io.github.thamichele.smbcommander.desktop.data.Folder
 import io.github.thamichele.smbcommander.desktop.data.Keyring
 import io.github.thamichele.smbcommander.desktop.data.LocalTransfers
 import io.github.thamichele.smbcommander.desktop.data.Settings
@@ -113,7 +114,7 @@ class DataTest {
     @Test
     fun `settings come back and only the user can read them`() {
         val dir = File(temp.root, "config")
-        val settings = Settings("nas.local", "michele", "", "guid", listOf("Nascosta$"), isDark = true)
+        val settings = Settings("nas.local", "michele", "", "guid", listOf(Folder("Nascosta$", ""), Folder("Casa", "Foto/2026")), isDark = true)
         SettingsStore(dir).save(settings)
         assertEquals(settings, SettingsStore(dir).load())
         val mode = Files.getPosixFilePermissions(File(dir, "settings.properties").toPath())

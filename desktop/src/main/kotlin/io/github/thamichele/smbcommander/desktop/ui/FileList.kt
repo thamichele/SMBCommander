@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -50,6 +51,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.thamichele.smbcommander.core.RemoteEntry
@@ -92,7 +94,9 @@ fun FileList(model: AppModel, onDownload: () -> Unit) {
         Box(Modifier.fillMaxSize()) {
             val error = model.loadError
             when {
-                model.share == null -> Message("Scegli o aggiungi una cartella condivisa, a sinistra.")
+                model.folder == null -> Message("Aggiungi le cartelle del NAS che vuoi gestire da qui. Si vedono solo quelle.") {
+                    TextButton(model::askFolder) { Text("Aggiungi una cartella") }
+                }
                 error != null -> Message(error) { TextButton(model::reload) { Text("Riprova") } }
                 rows.isEmpty() && !model.isLoading -> Message(
                     if (model.filter.isBlank()) "Cartella vuota. Trascina qui dei file per caricarli." else "Nessun risultato"
@@ -201,7 +205,7 @@ private fun iconOf(entry: RemoteEntry, p: Palette): Pair<ImageVector, Color> = w
 @Composable
 private fun Message(text: String, action: @Composable () -> Unit = {}) {
     Column(Modifier.fillMaxSize(), Arrangement.Center, Alignment.CenterHorizontally) {
-        Text(text, color = LocalPalette.current.textSecondary)
+        Text(text, Modifier.widthIn(max = 520.dp), color = LocalPalette.current.textSecondary, textAlign = TextAlign.Center)
         action()
     }
 }

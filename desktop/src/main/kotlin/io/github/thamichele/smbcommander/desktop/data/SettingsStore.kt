@@ -15,13 +15,18 @@ data class Settings(
     val domain: String = "",
     /** Identity of the paired NAS, see ServerIdentity in core. */
     val serverId: String = "",
-    /** Shares the NAS does not announce, added by name. */
-    val hiddenShares: List<String> = emptyList(),
+    /** The only folders shown, in the order they were added. */
+    val folders: List<Folder> = emptyList(),
     val isDark: Boolean = false,
 )
 
 /** Reads and writes [Settings] in [dir]. */
 class SettingsStore(private val dir: File) {
+    private companion object {
+        /* SMB forbids it in the names of shares and folders. */
+        const val FOLDER_SEPARATOR = "|"
+    }
+
     private val file = File(dir, "settings.properties")
 
     /**
@@ -37,8 +42,7 @@ class SettingsStore(private val dir: File) {
             username = text("username"),
             domain = text("domain"),
             serverId = text("serverId"),
-            // SMB forbids '/' in share names: it can only be the separator
-            hiddenShares = text("hiddenShares").split('/').filter { it.isNotBlank() },
+            folders = text("folders").split(FOLDER_SEPARATOR).mapNotNull(Folder::parse),
             isDark = text("dark").toBoolean(),
         )
     }
@@ -58,7 +62,7 @@ class SettingsStore(private val dir: File) {
                 "username" to settings.username,
                 "domain" to settings.domain,
                 "serverId" to settings.serverId,
-                "hiddenShares" to settings.hiddenShares.joinToString("/"),
+                "folders" to settings.folders.joinToString(FOLDER_SEPARATOR) { it.fullPath },
                 "dark" to settings.isDark.toString(),
             ),
         )

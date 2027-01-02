@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Proprietary
 /*
- * BrowserScreen.kt - the main window: shares on the left, folder on the right, transfers at the bottom
+ * BrowserScreen.kt - the main window: the folders of the user on the left, folder on the right, transfers at the bottom
  *
  * Shows what AppModel holds. The rows of the folder are in FileList.kt.
  */
@@ -83,8 +83,11 @@ private fun Sidebar(model: AppModel) {
     Column(Modifier.width(SIDEBAR_WIDTH).fillMaxHeight().background(p.raised).padding(8.dp)) {
         Text(model.settings.host, Modifier.padding(8.dp), style = MaterialTheme.typography.titleMedium, maxLines = 1)
         LazyColumn(Modifier.weight(1f)) {
-            items(model.shares) { name ->
-                SideItem(AppIcons.Folder, name, isActive = name == model.share) { model.go(name, "") }
+            items(model.folders) { folder ->
+                SideItem(
+                    AppIcons.Folder, folder.name, isActive = folder == model.folder,
+                    onRemove = { model.removeFolder(folder) },
+                ) { model.openFolder(folder) }
             }
         }
         model.space?.let {
@@ -93,7 +96,7 @@ private fun Sidebar(model: AppModel) {
                 style = MaterialTheme.typography.bodySmall, color = p.textSecondary,
             )
         }
-        SideItem(AppIcons.Plus, "Aggiungi cartella") { model.dialog = Dialog.AddShare }
+        SideItem(AppIcons.Plus, "Aggiungi cartella") { model.askFolder() }
         SideItem(AppIcons.Delete, "Cestino", onClick = model::openTrash)
         SideItem(AppIcons.Power, "Dimentica NAS") { model.dialog = Dialog.Forget }
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
@@ -104,7 +107,7 @@ private fun Sidebar(model: AppModel) {
 }
 
 @Composable
-private fun SideItem(icon: ImageVector, label: String, isActive: Boolean = false, onClick: () -> Unit) {
+private fun SideItem(icon: ImageVector, label: String, isActive: Boolean = false, onRemove: (() -> Unit)? = null, onClick: () -> Unit) {
     val p = LocalPalette.current
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(if (isActive) p.selection else Color.Transparent)
@@ -112,14 +115,17 @@ private fun SideItem(icon: ImageVector, label: String, isActive: Boolean = false
         Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
     ) {
         Icon(icon, null, Modifier.size(20.dp), tint = if (isActive) p.accentText else p.textSecondary)
-        Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(label, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (isActive && onRemove != null) {
+            IconButton(onRemove, Modifier.size(20.dp)) { Icon(AppIcons.Close, "Togli dall'elenco", Modifier.size(16.dp)) }
+        }
     }
 }
 
 @Composable
 private fun Toolbar(model: AppModel, onUpload: () -> Unit, onDownload: () -> Unit) {
     val hasSelection = model.selected.isNotEmpty()
-    val hasShare = model.share != null
+    val hasShare = model.folder != null
     Row(Modifier.fillMaxWidth().padding(4.dp).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
         IconButton(model::back, enabled = model.canGoBack || model.found != null) { Icon(AppIcons.Back, "Indietro") }
         IconButton(model::reload) { Icon(AppIcons.Refresh, "Aggiorna") }
@@ -141,20 +147,20 @@ private fun Action(icon: ImageVector, label: String, isEnabled: Boolean, onClick
     }
 }
 
-/* The folders from the share down to the one shown; each opens with a click. */
+/* The folders from the one the user added down to the one shown; each opens with a click. */
 @Composable
 private fun Trail(model: AppModel, modifier: Modifier) {
-    val share = model.share ?: return
+    val folder = model.folder ?: return
     val scroll = rememberScrollState()
     LaunchedEffect(model.path, scroll.maxValue) { scroll.scrollTo(scroll.maxValue) }
     Row(modifier.horizontalScroll(scroll), verticalAlignment = Alignment.CenterVertically) {
-        TextButton({ model.go(share, "") }) { Text(share) }
-        var current = ""
-        for (part in model.path.split('/').filter { it.isNotEmpty() }) {
+        TextButton({ model.go(folder.path) }) { Text(folder.name) }
+        var current = folder.path
+        for (part in model.path.removePrefix(folder.path).split('/').filter { it.isNotEmpty() }) {
             current = RemotePath.child(current, part)
             val target = current
             Icon(AppIcons.ChevronRight, null, Modifier.size(16.dp), tint = LocalPalette.current.textSecondary)
-            TextButton({ model.go(share, target) }) { Text(part) }
+            TextButton({ model.go(target) }) { Text(part) }
         }
     }
 }

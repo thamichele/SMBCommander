@@ -33,3 +33,10 @@ fun Throwable.readable(): String = when (this) {
     is FileSystemException -> "Errore sul PC: $file ${reason.orEmpty()}".trim()
     else -> message ?: javaClass.simpleName
 }
+
+/**
+ * isAccessDenied() - tells whether the NAS knows the user but forbids what was asked
+ *
+ * Return: false for every other error, a wrong password included.
+ */
+fun Throwable.isAccessDenied(): Boolean = this is SMBApiException && status == NtStatus.STATUS_ACCESS_DENIED

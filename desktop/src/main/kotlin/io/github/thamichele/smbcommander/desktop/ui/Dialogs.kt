@@ -39,6 +39,7 @@ import io.github.thamichele.smbcommander.core.FileTrash
 import io.github.thamichele.smbcommander.core.RemotePath
 import io.github.thamichele.smbcommander.desktop.AppModel
 import io.github.thamichele.smbcommander.desktop.Dialog
+import io.github.thamichele.smbcommander.desktop.data.Folder
 
 /* Names listed in a question; the others are only counted. */
 private const val MAX_NAMES = 5
@@ -55,7 +56,7 @@ fun AppDialog(model: AppModel) {
     when (val dialog = model.dialog) {
         null -> Unit
         Dialog.NewFolder -> NameDialog("Nuova cartella", "", "Crea", close, model::createFolder)
-        Dialog.AddShare -> NameDialog("Aggiungi una cartella condivisa per nome", "", "Aggiungi", close, model::addShare)
+        is Dialog.AddFolder -> AddFolderDialog(dialog.suggestions, close, model::addFolder)
         is Dialog.Rename -> NameDialog("Rinomina", dialog.entry.name, "Rinomina", close) { model.rename(dialog.entry, it) }
         is Dialog.Clash -> ClashDialog(dialog, close)
         is Dialog.Trash -> TrashDialog(model, dialog, close)
@@ -111,6 +112,37 @@ private fun NameDialog(title: String, initial: String, action: String, onClose: 
             )
         },
         confirmButton = { TextButton(confirm, enabled = isValid) { Text(action) } },
+        dismissButton = { TextButton(onClose) { Text("Annulla") } },
+    )
+}
+
+@Composable
+private fun AddFolderDialog(suggestions: List<String>, onClose: () -> Unit, onAdd: (String) -> Unit) {
+    var text by remember { mutableStateOf("") }
+    val add = { input: String -> if (Folder.parse(input) != null) { onClose(); onAdd(input) } }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Aggiungi una cartella") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Nome della cartella condivisa, anche nascosta, eventualmente seguito da una sottocartella.")
+                OutlinedTextField(
+                    text, { text = it }, Modifier.fillMaxWidth().focusRequester(focus), singleLine = true,
+                    placeholder = { Text("es. Multimedia/Foto") },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { add(text) }),
+                )
+                if (suggestions.isNotEmpty()) {
+                    Text("Condivise visibili sul NAS", color = LocalPalette.current.textSecondary)
+                    LazyColumn(Modifier.heightIn(max = 240.dp)) {
+                        items(suggestions) { name -> TextButton({ add(name) }) { Text(name) } }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton({ add(text) }, enabled = Folder.parse(text) != null) { Text("Aggiungi") } },
         dismissButton = { TextButton(onClose) { Text("Annulla") } },
     )
 }
