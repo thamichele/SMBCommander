@@ -119,11 +119,12 @@ private fun SideItem(icon: ImageVector, label: String, isActive: Boolean = false
 @Composable
 private fun Toolbar(model: AppModel, onUpload: () -> Unit, onDownload: () -> Unit) {
     val hasSelection = model.selected.isNotEmpty()
+    val hasShare = model.share != null
     Row(Modifier.fillMaxWidth().padding(4.dp).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
         IconButton(model::back, enabled = model.canGoBack || model.found != null) { Icon(AppIcons.Back, "Indietro") }
         IconButton(model::reload) { Icon(AppIcons.Refresh, "Aggiorna") }
-        Action(AppIcons.Upload, "Carica", true, onUpload)
-        Action(AppIcons.FolderPlus, "Nuova cartella", true) { model.dialog = Dialog.NewFolder }
+        Action(AppIcons.Upload, "Carica", hasShare, onUpload)
+        Action(AppIcons.FolderPlus, "Nuova cartella", hasShare) { model.dialog = Dialog.NewFolder }
         Action(AppIcons.Download, "Scarica", hasSelection, onDownload)
         Action(AppIcons.Copy, "Copia", hasSelection) { model.copySelection(isMove = false) }
         Action(AppIcons.Move, "Taglia", hasSelection) { model.copySelection(isMove = true) }

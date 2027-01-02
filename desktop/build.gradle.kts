@@ -53,7 +53,10 @@ compose.desktop {
             packageName = "smbcommander"
             packageVersion = appVersion.get()
             // what the code and smbj use, from suggestRuntimeModules
-            modules("java.instrument", "java.management", "java.naming", "java.security.jgss", "jdk.unsupported", "jdk.crypto.ec")
+            modules(
+                "java.compiler", "java.instrument", "java.management", "java.naming", "java.rmi", "java.security.jgss",
+                "java.sql", "jdk.crypto.ec", "jdk.unsupported",
+            )
         }
     }
 }

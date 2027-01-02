@@ -92,6 +92,7 @@ fun FileList(model: AppModel, onDownload: () -> Unit) {
         Box(Modifier.fillMaxSize()) {
             val error = model.loadError
             when {
+                model.share == null -> Message("Scegli o aggiungi una cartella condivisa, a sinistra.")
                 error != null -> Message(error) { TextButton(model::reload) { Text("Riprova") } }
                 rows.isEmpty() && !model.isLoading -> Message(
                     if (model.filter.isBlank()) "Cartella vuota. Trascina qui dei file per caricarli." else "Nessun risultato"

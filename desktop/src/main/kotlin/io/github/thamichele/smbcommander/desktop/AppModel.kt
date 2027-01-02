@@ -182,7 +182,7 @@ class AppModel(
                         hiddenShares = if (isOther) emptyList() else settings.hiddenShares,
                     )
                 )
-                edits = io { EditSessions(PrivateFiles.makeDir(File(stateDir, "edit")), id) }
+                edits = io { openEdits(id) }
                 fs = opened
                 if (remember && !io { keyring.save(address, user, password) }) {
                     notice = Notice("Nessun portachiavi disponibile: la password andrà riscritta al prossimo avvio")
@@ -210,7 +210,8 @@ class AppModel(
             val old = settings
             withTimeoutOrNull(CLOSE_TIMEOUT_MS) { syncEdits() }
             editsTurn.withLock {
-                io { edits?.clear() }
+                // before the sign-in no list is open yet, but copies of earlier runs may be there
+                io { (edits ?: openEdits(old.serverId)).clear() }
                 edits = null
             }
             disconnect()
@@ -218,6 +219,8 @@ class AppModel(
             saveSettings(Settings(isDark = old.isDark))
         }
     }
+
+    private fun openEdits(serverId: String) = EditSessions(PrivateFiles.makeDir(File(stateDir, "edit")), serverId)
 
     private suspend fun disconnect() {
         jobs.list.toList().forEach(jobs::stop)
@@ -342,13 +345,13 @@ class AppModel(
     }
 
     /**
-     * reload() - reads the folder shown again
+     * reload() - reads the folder shown again, or the shares when none could be opened yet
      *
      * Return: nothing.
      */
     fun reload() {
         val nas = fs ?: return
-        val here = share ?: return
+        val here = share ?: return act { loadShares() }
         val dir = path
         loading?.cancel()
         found = null

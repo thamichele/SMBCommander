@@ -11,8 +11,10 @@ pkgdesc='File manager per il NAS di casa, via SMB'
 arch=('x86_64')
 url='https://github.com/thamichele/SMBCommander'
 license=('LicenseRef-Proprietary')
-# the libraries are those the window (Skia, AWT) loads; secret-tool, in libsecret, keeps the password in the keyring
-depends=('glibc' 'gcc-libs' 'libglvnd' 'fontconfig' 'libx11' 'libxext' 'libxi' 'libxrender' 'libxtst' 'xdg-utils' 'libsecret')
+# the libraries are those the window (Skia, AWT) loads, and without any font it does not open; secret-tool, in
+# libsecret, keeps the password in the keyring
+depends=('glibc' 'libgcc' 'libstdc++' 'libglvnd' 'fontconfig' 'ttf-font' 'libx11' 'libxext' 'libxi' 'libxrender'
+         'libxtst' 'xdg-utils' 'libsecret')
 # the app brings its own Java: stripping it or packing debug files only makes it break or grow
 options=('!strip' '!debug')
 

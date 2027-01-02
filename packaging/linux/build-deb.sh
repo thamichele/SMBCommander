@@ -24,7 +24,7 @@ Maintainer: thamichele <169723012+thamichele@users.noreply.github.com>
 Section: utils
 Priority: optional
 Installed-Size: $(du -sk "$root/opt" | cut -f1)
-Depends: libc6, libstdc++6, libgl1, libfontconfig1, libx11-6, libxext6, libxi6, libxrender1, libxtst6, xdg-utils
+Depends: libc6, libstdc++6, libgl1, libfontconfig1, fonts-dejavu-core | fonts-liberation | fonts-noto-core, libx11-6, libxext6, libxi6, libxrender1, libxtst6, xdg-utils
 Recommends: libsecret-tools
 Homepage: https://github.com/thamichele/SMBCommander
 Description: File manager per il NAS di casa
