@@ -1,6 +1,7 @@
 # SMBCommander
 
-File manager Android per il NAS di casa, veloce e pulito, che parla direttamente SMB.
+File manager Android per il NAS di casa, veloce e pulito, che parla direttamente SMB. C'è anche
+[per PC Linux](#pc-linux).
 
 ## Perché esiste
 
@@ -181,6 +182,33 @@ L'APK di prova di ogni build si trova negli artifact (`smbcommander-debug-apk`) 
 una chiave di debug pubblica e si installa come app separata (`io.github.thamichele.smbcommander.debug`), accanto a
 quella vera e senza accesso ai suoi dati. Per l'uso quotidiano installa la versione F-Droid o la release firmata.
 
+### PC Linux
+
+Ogni release contiene anche i pacchetti per PC a 64 bit. Gli stessi comandi installano e aggiornano.
+
+**Arch Linux**
+
+```bash
+curl -fLO https://github.com/thamichele/SMBCommander/releases/latest/download/smbcommander-linux-x86_64.pkg.tar.zst
+sudo pacman -U smbcommander-linux-x86_64.pkg.tar.zst
+```
+
+**Debian e Ubuntu**
+
+```bash
+curl -fLO https://github.com/thamichele/SMBCommander/releases/latest/download/smbcommander-linux-amd64.deb
+sudo apt install ./smbcommander-linux-amd64.deb
+```
+
+Si disinstalla con `sudo pacman -R smbcommander` o `sudo apt remove smbcommander`. Java non serve: è nel pacchetto.
+
+L'app per PC usa lo stesso motore SMB di quella Android, con le stesse verifiche su ogni trasferimento e lo stesso
+cestino. Sfoglia, cerca, carica (anche trascinando i file nella finestra), scarica, copia, sposta, rinomina. Un doppio
+clic apre il file con il programma del PC, e a ogni salvataggio la modifica torna sul NAS mentre SMBCommander è aperta;
+ciò che salvi dopo averla chiusa parte al prossimo avvio. La password resta nel portachiavi del desktop (GNOME Keyring,
+KWallet o simili); senza portachiavi viene chiesta a ogni avvio. Galleria, backup delle foto, lettore musicale, archivi
+ZIP, più NAS insieme e Wake-on-LAN per ora sono solo su Android.
+
 Le versioni sono `MAGGIORE.MINORE.CORREZIONE`: la correzione sale per i piccoli fix, la minore per ogni funzione nuova
 o modifica, la maggiore quando l'app raggiunge una nuova maturità. Ogni build di `main` è un aggiornamento (fino alla
 1.0.46 l'ultimo numero era quello della build).
@@ -194,7 +222,9 @@ o modifica, la maggiore quando l'app raggiunge una nuova maturità. Ogni build d
   [smbj-rpc](https://github.com/rapid7/smbj-rpc).
 - Modulo `core`: logica SMB e di sincronizzazione in Kotlin puro, con test (`./gradlew :core:test`).
 - Modulo `app`: interfaccia Android.
-- Rilascio: a ogni push su `main` GitHub Actions compila l'APK firmato, crea la release e aggiorna il repository
+- Modulo `desktop`: app per PC Linux in Compose Multiplatform (`./gradlew :desktop:run`); i pacchetti si fanno con gli
+  script di `packaging/linux`.
+- Rilascio: a ogni push su `main` GitHub Actions compila l'APK firmato e i pacchetti Linux, crea la release e aggiorna il repository
   F-Droid (ramo `fdroid`). La chiave di firma non è nel repository: arriva dai secret `RELEASE_KEYSTORE_BASE64` e
   `RELEASE_KEYSTORE_PASSWORD`.
 
