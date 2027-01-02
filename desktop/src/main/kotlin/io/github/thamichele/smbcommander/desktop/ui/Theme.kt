@@ -29,7 +29,6 @@ data class Palette(
     val text: Color,
     val textSecondary: Color,
     val accent: Color,
-    val button: Color,
     val accentText: Color,
     val danger: Color,
     val image: Color,
@@ -42,14 +41,14 @@ data class Palette(
 
 private val Light = Palette(
     background = Color(0xFFFDFBFA), surface = Color(0xFFFFFFFF), raised = Color(0xFFF7F2EF), border = Color(0xFFE8DED8),
-    text = Color(0xFF1A1512), textSecondary = Color(0xFF5C5049), accent = Color(0xFFFE4C10), button = Color(0xFFD63A05),
+    text = Color(0xFF1A1512), textSecondary = Color(0xFF5C5049), accent = Color(0xFFFE4C10),
     accentText = Color(0xFFD63A05), danger = Color(0xFFC02A1B), image = Color(0xFF2F7F73), media = Color(0xFF6F58A8),
     document = Color(0xFF3D6BA8),
 )
 
 private val Dark = Palette(
     background = Color(0xFF12100F), surface = Color(0xFF1A1614), raised = Color(0xFF221C19), border = Color(0xFF332B27),
-    text = Color(0xFFF6F1EE), textSecondary = Color(0xFFB9ACA4), accent = Color(0xFFFE4C10), button = Color(0xFFD63A05),
+    text = Color(0xFFF6F1EE), textSecondary = Color(0xFFB9ACA4), accent = Color(0xFFFE4C10),
     accentText = Color(0xFFFF7A4D), danger = Color(0xFFFF6B57), image = Color(0xFF5DB3A6), media = Color(0xFFB8A3E0),
     document = Color(0xFF8FB3E3),
 )
@@ -76,7 +75,8 @@ fun AppTheme(isDark: Boolean, content: @Composable () -> Unit) {
     val p = if (isDark) Dark else Light
     val base = if (isDark) darkColorScheme() else lightColorScheme()
     val scheme = base.copy(
-        primary = p.button, onPrimary = Color.White, primaryContainer = p.selection, onPrimaryContainer = p.text,
+        // also the colour of text buttons: on the dark ground it must be the light shade to be read
+        primary = p.accentText, onPrimary = if (isDark) p.background else Color.White, primaryContainer = p.selection, onPrimaryContainer = p.text,
         secondary = p.accentText, background = p.background, onBackground = p.text, surface = p.background,
         onSurface = p.text, surfaceVariant = p.raised, onSurfaceVariant = p.textSecondary, outline = p.border,
         outlineVariant = p.border, error = p.danger, surfaceContainerLowest = p.surface, surfaceContainerLow = p.surface,
