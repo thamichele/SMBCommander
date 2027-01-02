@@ -4,7 +4,8 @@ Storia delle versioni di SMBCommander, la più recente in alto. Le versioni fino
 [release su GitHub](https://github.com/thamichele/SMBCommander/releases).
 
 ## 1.33.0 — 2027-01-02
-- Aggiunto: vista a blocchi nell'app per PC Linux, con le miniature di foto e video
+- Aggiunto: vista a blocchi nell'app per PC Linux, con le miniature di foto e video. Per i video serve la libreria mpv,
+  che i pacchetti installano da soli
 - Aggiunto: vista a blocchi anche nella schermata iniziale di Android («Le mie cartelle»)
 - Aggiunto: nella vista a blocchi le cartelle mostrano le foto e i video che contengono, come in Windows. Se dentro ci
   sono solo altre cartelle, l'anteprima viene da quelle
