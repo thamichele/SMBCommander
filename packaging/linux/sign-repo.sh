@@ -17,7 +17,10 @@ folder=$1
 keystore=$2
 expected=${3:-}
 
-# private folder: for a moment it holds the key, always protected by the password of the keystore
+# private folder: for a moment it holds the key, protected by a password that lives as long as this script. GnuPG
+# refuses a PKCS#12 file with a password over 31 characters, and the one of the keystore may be longer
+TEMP_PASSWORD=$(openssl rand -hex 15)
+export TEMP_PASSWORD
 GNUPGHOME=$(mktemp -d)
 export GNUPGHOME
 trap 'gpgconf --kill gpg-agent; rm -r "${GNUPGHOME:?}"' EXIT
@@ -25,18 +28,18 @@ echo allow-loopback-pinentry > "$GNUPGHOME/gpg-agent.conf"
 
 # only the alias "repo" leaves the keystore: the key that signs the APK must not enter GnuPG
 keytool -importkeystore -srckeystore "$keystore" -srcstorepass:env RELEASE_KEYSTORE_PASSWORD -srcalias repo \
-    -destkeystore "$GNUPGHOME/repo.p12" -deststoretype pkcs12 -deststorepass:env RELEASE_KEYSTORE_PASSWORD -noprompt
+    -destkeystore "$GNUPGHOME/repo.p12" -deststoretype pkcs12 -deststorepass:env TEMP_PASSWORD -noprompt
 # GnuPG cannot read the newer encryption of keytool
-openssl pkcs12 -in "$GNUPGHOME/repo.p12" -passin env:RELEASE_KEYSTORE_PASSWORD -nodes |
+openssl pkcs12 -in "$GNUPGHOME/repo.p12" -passin env:TEMP_PASSWORD -nodes |
     openssl pkcs12 -export -legacy -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1 \
-        -passout env:RELEASE_KEYSTORE_PASSWORD -out "$GNUPGHOME/legacy.p12"
+        -passout env:TEMP_PASSWORD -out "$GNUPGHOME/legacy.p12"
 
 # run_gpg() - runs a GnuPG program with the password on a descriptor of its own, never among the arguments
 # @1: gpg or gpgsm; the rest are its arguments
 run_gpg() {
     local program=$1
     shift
-    "$program" --batch --yes --quiet --pinentry-mode loopback --passphrase-fd 3 "$@" 3<<< "$RELEASE_KEYSTORE_PASSWORD"
+    "$program" --batch --yes --quiet --pinentry-mode loopback --passphrase-fd 3 "$@" 3<<< "$TEMP_PASSWORD"
 }
 
 run_gpg gpgsm --import "$GNUPGHOME/legacy.p12"
