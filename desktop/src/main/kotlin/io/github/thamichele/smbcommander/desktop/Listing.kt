@@ -29,6 +29,9 @@ data class Sorting(val by: SortBy = SortBy.Name, val isDescending: Boolean = fal
 
 object Listing {
     private const val UNIT = 1024.0
+
+    /* Set by hand: the Java bundled with the app has no data for the Italian language. */
+    private val SYMBOLS = DecimalFormatSymbols(Locale.ROOT).apply { decimalSeparator = ',' }
     private val UNITS = listOf("KB", "MB", "GB", "TB")
 
     /**
@@ -90,6 +93,6 @@ object Listing {
             value /= UNIT
             unit++
         }
-        return DecimalFormat("#.#", DecimalFormatSymbols(Locale.ITALY)).format(value) + " " + UNITS[unit]
+        return DecimalFormat("#.#", SYMBOLS).format(value) + " " + UNITS[unit]
     }
 }
