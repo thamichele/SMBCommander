@@ -42,6 +42,14 @@ object Config {
      */
     fun stateDir(env: Map<String, String> = System.getenv()): File = xdg(env, "XDG_STATE_HOME", ".local/state")
 
+    /**
+     * cacheDir() - where the small copies of photos and videos live
+     * @param env the environment variables
+     *
+     * Return: $XDG_CACHE_HOME/smbcommander, or ~/.cache/smbcommander. Losing what is inside only costs time.
+     */
+    fun cacheDir(env: Map<String, String> = System.getenv()): File = xdg(env, "XDG_CACHE_HOME", ".cache")
+
     /* The XDG rules say that a relative path in these variables must be ignored. */
     private fun xdg(env: Map<String, String>, variable: String, fallback: String): File {
         val base = env[variable]?.let(::File)?.takeIf { it.isAbsolute } ?: File(System.getProperty("user.home"), fallback)

@@ -41,6 +41,8 @@ import androidx.compose.ui.window.rememberWindowState
 import io.github.thamichele.smbcommander.desktop.data.Keyring
 import io.github.thamichele.smbcommander.desktop.data.PrivateFiles
 import io.github.thamichele.smbcommander.desktop.data.SettingsStore
+import io.github.thamichele.smbcommander.desktop.data.VideoFrameReader
+import io.github.thamichele.smbcommander.desktop.media.VideoFrames
 import io.github.thamichele.smbcommander.desktop.ui.AppDialog
 import io.github.thamichele.smbcommander.desktop.ui.AppTheme
 import io.github.thamichele.smbcommander.desktop.ui.BrowserScreen
@@ -86,7 +88,12 @@ private fun lockInstance(): FileLock? =
 @Composable
 private fun ApplicationScope.MainWindow() {
     val scope = rememberCoroutineScope()
-    val model = remember { AppModel(scope, SettingsStore(Config.settingsDir()), Keyring(), Config.stateDir()) }
+    val model = remember {
+        AppModel(
+            scope, SettingsStore(Config.settingsDir()), Keyring(), Config.stateDir(),
+            videoFrames = VideoFrameReader(VideoFrames::read),
+        )
+    }
     val searchFocus = remember { FocusRequester() }
     var isAsking by remember { mutableStateOf(false) }
     var isClosing by remember { mutableStateOf(false) }

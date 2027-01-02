@@ -3,7 +3,7 @@
  *
  * SharedPreferences only.
  *
- * Version: 1.28.6
+ * Version: 1.33.0
  */
 package io.github.thamichele.smbcommander.ui
 
@@ -21,6 +21,11 @@ class BrowserPrefs(context: Context) {
     var grid: Boolean
         get() = prefs.getBoolean("grid", false)
         set(value) = prefs.edit().putBoolean("grid", value).apply()
+
+    /** The same choice for the start screen, kept apart: there the folders are few and carry their NAS in words. */
+    var foldersGrid: Boolean
+        get() = prefs.getBoolean("folders_grid", false)
+        set(value) = prefs.edit().putBoolean("folders_grid", value).apply()
 
     var showHidden: Boolean
         get() = prefs.getBoolean("show_hidden", false)

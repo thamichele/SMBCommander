@@ -20,6 +20,8 @@ slf4j = "2.0.18"
 junit = "4.13.2"
 # the Linux app only (desktop/): its window is Compose Multiplatform
 composeMultiplatform = "1.13.0"
+# the Linux app only: calls the libmpv of the system, which plays videos and music
+jna = "5.19.1"
 
 [libraries]
 kotlinx-coroutines-core = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-core", version.ref = "coroutines" }
@@ -47,6 +49,7 @@ commons-lang3 = { group = "org.apache.commons", name = "commons-lang3", version.
 slf4j-nop = { group = "org.slf4j", name = "slf4j-nop", version.ref = "slf4j" }
 kotlinx-coroutines-swing = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-swing", version.ref = "coroutines" }
 compose-desktop-material3 = { group = "org.jetbrains.compose.material3", name = "material3", version.ref = "composeMultiplatform" }
+jna = { group = "net.java.dev.jna", name = "jna", version.ref = "jna" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 
 [plugins]

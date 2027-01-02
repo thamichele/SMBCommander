@@ -3,13 +3,13 @@
  * VideoFrameCycle.kt - the animated preview of a video in the lists, and its switch in the settings
  *
  * Drawn over the still thumbnail of a video: once the preview has stayed on
- * screen for a moment, it asks VideoFrames for two or three frames and shows
+ * screen for a moment, it asks VideoFrames for about ten frames and shows
  * them in turn with a short fade. Only previews on screen exist in the lazy
  * lists, so only those animate; the cycle stops when the app is not in front.
  * It reads nothing itself and draws nothing until the frames are ready, so
  * the thumbnail under it shows as before.
  *
- * Version: 1.27.0
+ * Version: 1.33.0
  */
 package io.github.thamichele.smbcommander.ui
 
@@ -47,6 +47,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import coil3.compose.AsyncImage
 import io.github.thamichele.smbcommander.SmbCommanderApp
 import io.github.thamichele.smbcommander.core.RemoteEntry
+import io.github.thamichele.smbcommander.core.VideoFramePlan
 import io.github.thamichele.smbcommander.ui.theme.Arancio
 import kotlinx.coroutines.delay
 import java.io.File
@@ -56,8 +57,8 @@ import kotlin.math.abs
 private const val SETTLE_MS = 600L
 
 /* How long each frame stays, and how long the fade between two frames lasts. */
-private const val FRAME_MS = 1_400L
-private const val FADE_MS = 350
+private const val FRAME_MS = VideoFramePlan.SHOW_MS
+private const val FADE_MS = 250
 
 /**
  * VideoFrameCycle() - shows the frames of a video in turn, over its still thumbnail
@@ -123,8 +124,8 @@ fun VideoFrameOptions() {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text("Anteprime animate dei video", style = MaterialTheme.typography.titleSmall)
                 Text(
-                    "Nella Galleria e in File le anteprime dei video mostrano a turno due o tre momenti del video " +
-                        "(dopo 2 secondi, dopo 10, a metà). I fotogrammi si leggono dal NAS una volta sola e restano " +
+                    "Nella Galleria e in File le anteprime dei video mostrano a turno una decina di momenti del video, " +
+                        "dall'inizio alla fine, uno al secondo. I fotogrammi si leggono dal NAS una volta sola e restano " +
                         "nella cache delle miniature; mentre guardi un video aspettano.",
                     style = MaterialTheme.typography.bodySmall,
                     color = Arancio.colors.textSecondary,

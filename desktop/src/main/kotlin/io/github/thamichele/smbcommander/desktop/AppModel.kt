@@ -30,6 +30,8 @@ import io.github.thamichele.smbcommander.desktop.data.LocalTransfers
 import io.github.thamichele.smbcommander.desktop.data.PrivateFiles
 import io.github.thamichele.smbcommander.desktop.data.Settings
 import io.github.thamichele.smbcommander.desktop.data.SettingsStore
+import io.github.thamichele.smbcommander.desktop.data.Thumbnails
+import io.github.thamichele.smbcommander.desktop.data.VideoFrameReader
 import io.github.thamichele.smbcommander.desktop.data.cleanEnvironment
 import io.github.thamichele.smbcommander.desktop.data.isAccessDenied
 import io.github.thamichele.smbcommander.desktop.data.readable
@@ -74,6 +76,8 @@ class AppModel(
     private val stateDir: File,
     private val openFs: (NasServer) -> Pair<NasFileSystem, String> = ::connectSmb,
     private val launchFile: (File) -> Unit = ::xdgOpen,
+    private val cacheDir: File = Config.cacheDir(),
+    private val videoFrames: VideoFrameReader = VideoFrameReader { _, _, _, _, _, _ -> throw UnsupportedOperationException() },
 ) {
     private companion object {
         const val SYNC_EVERY_MS = 2_000L
@@ -86,6 +90,10 @@ class AppModel(
     /* The connection, or null while the sign-in screen is shown. */
     private var fs by mutableStateOf<NasFileSystem?>(null)
     val isConnected: Boolean get() = fs != null
+
+    /** The small copies shown in the block view, or null while not connected. */
+    var thumbnails by mutableStateOf<Thumbnails?>(null)
+        private set
     var isConnecting by mutableStateOf(false)
         private set
     var connectError by mutableStateOf<String?>(null)
@@ -190,6 +198,7 @@ class AppModel(
                     )
                 )
                 edits = io { openEdits(id) }
+                thumbnails = Thumbnails(io { PrivateFiles.makeDir(thumbnailsDir) }, id, opened, videoFrames)
                 fs = opened
                 if (remember && !io { keyring.save(address, user, password) }) {
                     notice = Notice("Nessun portachiavi disponibile: la password andrà riscritta al prossimo avvio")
@@ -222,10 +231,15 @@ class AppModel(
                 edits = null
             }
             disconnect()
-            io { keyring.forget(old.host, old.username) }
-            saveSettings(Settings(isDark = old.isDark))
+            io {
+                keyring.forget(old.host, old.username)
+                thumbnailsDir.deleteRecursively()
+            }
+            saveSettings(Settings(isDark = old.isDark, isGrid = old.isGrid))
         }
     }
+
+    private val thumbnailsDir get() = File(cacheDir, "thumbs")
 
     private fun openEdits(serverId: String) = EditSessions(PrivateFiles.makeDir(File(stateDir, "edit")), serverId)
 
@@ -233,6 +247,7 @@ class AppModel(
         jobs.list.toList().forEach(jobs::stop)
         val old = fs
         fs = null
+        thumbnails = null
         loading?.cancel()
         folder = null
         entries = emptyList()
@@ -264,6 +279,16 @@ class AppModel(
      */
     fun setDark(isDark: Boolean) {
         scope.launch { saveSettings(settings.copy(isDark = isDark)) }
+    }
+
+    /**
+     * setGrid() - chooses how folders are shown
+     * @param isGrid in blocks, with previews
+     *
+     * Return: nothing.
+     */
+    fun setGrid(isGrid: Boolean) {
+        scope.launch { saveSettings(settings.copy(isGrid = isGrid)) }
     }
 
     private suspend fun saveSettings(new: Settings) {

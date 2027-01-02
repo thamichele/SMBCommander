@@ -63,12 +63,16 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
 
+      # the library that plays videos and music: without it the tests of the players are skipped
+      - name: Install libmpv
+        run: sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends libmpv2
+
       - name: Test and build the Linux app
         run: ./gradlew --no-daemon :desktop:test :desktop:createDistributable
 
       # gpgsm reads the keystore that signs the repositories, apt-utils makes the index of apt
       - name: Install the packaging tools
-        run: sudo apt-get update -q && sudo apt-get install -qy gpgsm apt-utils
+        run: sudo apt-get install -qy gpgsm apt-utils
 
       - name: Make the packages and their repositories
         run: |
