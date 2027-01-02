@@ -84,7 +84,8 @@ jobs:
       # a throwaway one signs a copy served from this machine
       - name: Update from the repository and start, on Debian and Arch
         env:
-          RELEASE_KEYSTORE_PASSWORD: only-for-this-test
+          # long, as the real one is
+          RELEASE_KEYSTORE_PASSWORD: only-for-this-test-only-for-this-test-only-for-this-test-only
         run: |
           cp -r packaging/linux "$RUNNER_TEMP/linux"
           keytool -genkeypair -keystore "$RUNNER_TEMP/test.p12" -storetype pkcs12 -storepass:env RELEASE_KEYSTORE_PASSWORD \
