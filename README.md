@@ -215,11 +215,22 @@ pacchetti si possono anche scaricare a mano dall'[ultima release](https://github
 
 L'app per PC usa lo stesso motore SMB di quella Android, con le stesse verifiche su ogni trasferimento e lo stesso
 cestino. Il NAS è la base, ma si vedono e si caricano solo le cartelle che aggiungi tu, anche nascoste o sottocartelle
-(`Multimedia/Foto`). Sfoglia, cerca, carica (anche trascinando i file nella finestra), scarica, copia, sposta, rinomina. Un doppio
-clic apre il file con il programma del PC, e a ogni salvataggio la modifica torna sul NAS mentre SMBCommander è aperta;
-ciò che salvi dopo averla chiusa parte al prossimo avvio. La password resta nel portachiavi del desktop (GNOME Keyring,
-KWallet o simili); senza portachiavi viene chiesta a ogni avvio. Galleria, backup delle foto, lettore musicale, archivi
-ZIP, più NAS insieme e Wake-on-LAN per ora sono solo su Android.
+(`Multimedia/Foto`). Sfoglia, cerca, carica (anche trascinando i file nella finestra), scarica, copia, sposta, rinomina.
+Ha la vista a blocchi con le miniature.
+
+Un doppio clic apre foto, video, musica e archivi ZIP dentro l'app, letti dal NAS senza scaricarli prima:
+
+- **Video e foto** a tutta finestra o a schermo intero (F o doppio clic sul video). Spazio mette in pausa, le frecce
+  destra e sinistra saltano di 10 secondi, su e giù cambiano il volume, PagSu e PagGiù passano al file accanto, Esc
+  chiude. Le foto si ingrandiscono con la rotella.
+- **Musica** con copertina e coda dei brani della cartella; suona in basso mentre si continuano a sfogliare i file.
+- **Archivi ZIP** come cartelle, da cui aprire un file o estrarre sul NAS.
+
+Gli altri file si aprono con il programma del PC, e con il tasto destro «Apri con app di sistema» vale per tutti. A ogni
+salvataggio la modifica torna sul NAS mentre SMBCommander è aperta; ciò che salvi dopo averla chiusa parte al prossimo
+avvio. La password resta nel portachiavi del desktop (GNOME Keyring, KWallet o simili); senza portachiavi viene chiesta
+a ogni avvio. Galleria, backup delle foto, più NAS insieme e Wake-on-LAN per ora sono solo su Android. Video e musica
+usano la libreria mpv del sistema, le foto HEIC libheif: i pacchetti le installano da soli.
 
 Le versioni sono `MAGGIORE.MINORE.CORREZIONE`: la correzione sale per i piccoli fix, la minore per ogni funzione nuova
 o modifica, la maggiore quando l'app raggiunge una nuova maturità. Ogni build di `main` è un aggiornamento (fino alla

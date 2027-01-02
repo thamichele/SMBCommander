@@ -42,12 +42,19 @@ import io.github.thamichele.smbcommander.desktop.data.Keyring
 import io.github.thamichele.smbcommander.desktop.data.PrivateFiles
 import io.github.thamichele.smbcommander.desktop.data.SettingsStore
 import io.github.thamichele.smbcommander.desktop.data.VideoFrameReader
+import io.github.thamichele.smbcommander.desktop.media.MediaCenter
+import io.github.thamichele.smbcommander.desktop.media.MpvPlayer
 import io.github.thamichele.smbcommander.desktop.media.VideoFrames
 import io.github.thamichele.smbcommander.desktop.ui.AppDialog
 import io.github.thamichele.smbcommander.desktop.ui.AppTheme
+import io.github.thamichele.smbcommander.desktop.ui.ArchiveScreen
 import io.github.thamichele.smbcommander.desktop.ui.BrowserScreen
 import io.github.thamichele.smbcommander.desktop.ui.ConfirmDialog
+import io.github.thamichele.smbcommander.desktop.ui.Fullscreen
+import io.github.thamichele.smbcommander.desktop.ui.MusicScreen
+import io.github.thamichele.smbcommander.desktop.ui.SEEK_STEP_MS
 import io.github.thamichele.smbcommander.desktop.ui.SetupScreen
+import io.github.thamichele.smbcommander.desktop.ui.ViewerScreen
 import kotlinx.coroutines.launch
 import java.awt.Component
 import java.io.File
@@ -59,6 +66,7 @@ import javax.swing.JOptionPane
 import javax.swing.UIManager
 
 private const val ICON_FILE = "/smbcommander.png"
+private const val VOLUME_STEP = 0.05f
 
 /**
  * main() - starts the app
@@ -106,12 +114,17 @@ private fun ApplicationScope.MainWindow() {
         Unit
     }
     LaunchedEffect(Unit) { model.start() }
+    val windowState = rememberWindowState(size = DpSize(1100.dp, 720.dp))
+    val fullscreen = remember { Fullscreen(windowState) }
+    LaunchedEffect(model.media.viewed == null) { if (model.media.viewed == null) fullscreen.leave() }
     val icon = remember { Config::class.java.getResource(ICON_FILE)?.let { BitmapPainter(ImageIO.read(it).toComposeImageBitmap()) } }
     Window(
         onCloseRequest = { if (isClosing) Unit else if (model.jobs.isRunning) isAsking = true else quit() },
-        state = rememberWindowState(size = DpSize(1100.dp, 720.dp)),
+        state = windowState,
         title = if (isClosing) "${Config.APP_NAME}: chiusura…" else Config.APP_NAME,
         icon = icon,
+        // before the field or button that has the keyboard: an arrow turns the page also after a click on a button
+        onPreviewKeyEvent = { onCoverShortcut(it, model, fullscreen) },
         onKeyEvent = { onShortcut(it, model, searchFocus) },
     ) {
         val upload = { model.upload(chooseFiles(window)) }
@@ -120,6 +133,9 @@ private fun ApplicationScope.MainWindow() {
             Surface(Modifier.fillMaxSize()) {
                 Box {
                     if (model.isConnected) BrowserScreen(model, searchFocus, upload, download) else SetupScreen(model)
+                    if (model.archive.entry != null) ArchiveScreen(model)
+                    if (model.media.isMusicOpen) MusicScreen(model.media)
+                    ViewerScreen(model, fullscreen, download)
                     Notices(model, Modifier.align(Alignment.BottomCenter))
                     AppDialog(model)
                     if (isAsking) {
@@ -149,7 +165,7 @@ private fun Notices(model: AppModel, modifier: Modifier) {
 
 /* Keys not already used by a text field. */
 private fun onShortcut(event: KeyEvent, model: AppModel, searchFocus: FocusRequester): Boolean {
-    if (event.type != KeyEventType.KeyDown || !model.isConnected || model.dialog != null) return false
+    if (event.type != KeyEventType.KeyDown || !model.isConnected || model.dialog != null || model.isCovered) return false
     val single = model.selection.singleOrNull()
     val action: (() -> Unit)? = when {
         event.isCtrlPressed -> when (event.key) {
@@ -177,6 +193,45 @@ private fun onShortcut(event: KeyEvent, model: AppModel, searchFocus: FocusReque
     }
     action?.invoke()
     return action != null
+}
+
+/* Keys of what covers the list: the viewer, the music player, an archive. */
+private fun onCoverShortcut(event: KeyEvent, model: AppModel, fullscreen: Fullscreen): Boolean {
+    if (event.type != KeyEventType.KeyDown || model.dialog != null || event.isCtrlPressed || event.isAltPressed) return false
+    val media = model.media
+    val action: (() -> Unit)? = when {
+        media.viewed != null -> viewerAction(event.key, media, fullscreen)
+        media.isMusicOpen -> media.music?.let { playerAction(event.key, it) }
+            ?: ({ media.isMusicOpen = false }).takeIf { event.key == Key.Escape }
+        model.archive.entry != null -> model.archive::up.takeIf { event.key == Key.Escape || event.key == Key.Backspace }
+        else -> null
+    }
+    action?.invoke()
+    return action != null
+}
+
+private fun viewerAction(key: Key, media: MediaCenter, fullscreen: Fullscreen): (() -> Unit)? {
+    val player = media.video?.takeIf { it.entry != null }
+    return when (key) {
+        Key.Escape -> if (fullscreen.isOn) fullscreen::leave else media::closeViewer
+        Key.F, Key.F11 -> fullscreen::toggle
+        Key.PageDown -> ({ media.turn(1) })
+        Key.PageUp -> ({ media.turn(-1) })
+        else -> if (player != null) playerAction(key, player) else when (key) {
+            Key.DirectionRight -> ({ media.turn(1) })
+            Key.DirectionLeft -> ({ media.turn(-1) })
+            else -> null
+        }
+    }
+}
+
+private fun playerAction(key: Key, player: MpvPlayer): (() -> Unit)? = when (key) {
+    Key.Spacebar -> player::toggle
+    Key.DirectionRight -> ({ player.seekBy(SEEK_STEP_MS) })
+    Key.DirectionLeft -> ({ player.seekBy(-SEEK_STEP_MS) })
+    Key.DirectionUp -> ({ player.changeVolume(player.volume + VOLUME_STEP) })
+    Key.DirectionDown -> ({ player.changeVolume(player.volume - VOLUME_STEP) })
+    else -> null
 }
 
 private fun chooseFiles(parent: Component): List<File> {

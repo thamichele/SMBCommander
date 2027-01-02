@@ -53,6 +53,8 @@ class MpvPlayer internal constructor(
             // what comes next is read from the NAS ahead of time: a slow moment of the network is not seen
             "cache" to "yes", "cache-secs" to "30", "demuxer-max-bytes" to "96MiB", "demuxer-max-back-bytes" to "32MiB",
             "audio-client-name" to "SMBCommander",
+            // a PC without a sound card still plays, in silence
+            "audio-fallback-to-null" to "yes",
         )
         val VIDEO = COMMON + mapOf("vo" to "libmpv", "hwdec" to "auto-copy-safe", "keep-open" to "yes")
         val MUSIC = COMMON + mapOf("vo" to "null", "vid" to "no")
@@ -188,7 +190,11 @@ class MpvPlayer internal constructor(
         if (entry != null && isPlaying) setPaused(true)
     }
 
-    private fun setPaused(isPaused: Boolean) = core.send("set", "pause", if (isPaused) "yes" else "no")
+    /* Written here too: libmpv tells of a pause only when it lasts long enough to be seen as a change. */
+    private fun setPaused(isPaused: Boolean) {
+        isPlaying = !isPaused
+        core.send("set", "pause", if (isPaused) "yes" else "no")
+    }
 
     /**
      * seekTo() - jumps inside the file

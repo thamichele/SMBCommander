@@ -3,6 +3,16 @@
 Storia delle versioni di SMBCommander, la più recente in alto. Le versioni fino alla 1.19.0 sono descritte nelle
 [release su GitHub](https://github.com/thamichele/SMBCommander/releases).
 
+## 1.34.0 — 2027-01-02
+**Lettori integrati nell'app per PC Linux**, come su Android
+- Aggiunto: i video si guardano dentro l'app, letti dal NAS senza scaricarli, con schermo intero, formato e volume
+- Aggiunto: le foto si aprono dentro l'app, con zoom e passaggio alla successiva, comprese quelle HEIC dei telefoni
+- Aggiunto: la musica suona dentro l'app, con copertina e coda dei brani della cartella, mentre si sfogliano i file
+- Aggiunto: gli archivi ZIP si aprono come cartelle, e si possono estrarre sul NAS
+- Aggiunto: «Apri con app di sistema» nel menu del tasto destro
+- I pacchetti installano anche le librerie mpv e libheif
+- L'app Android non cambia
+
 ## 1.33.0 — 2027-01-02
 - Aggiunto: vista a blocchi nell'app per PC Linux, con le miniature di foto e video. Per i video serve la libreria mpv,
   che i pacchetti installano da soli

@@ -19,6 +19,7 @@ import io.github.thamichele.smbcommander.core.makeDirs
 import io.github.thamichele.smbcommander.desktop.Config
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.StandardCopyOption
@@ -139,6 +140,37 @@ class LocalTransfers(private val fs: NasFileSystem, private val listener: Transf
 
     companion object {
         private const val FIRST_FREE_NUMBER = 2
+        private const val COPY_BUFFER_BYTES = 64 * 1024
+
+        /**
+         * save() - writes a stream into a new file of the PC
+         * @param input the bytes; closed at the end
+         * @param target the file, in a private folder
+         * @param onBytes gets the bytes written so far
+         *
+         * Context: blocking; stops when the thread is interrupted.
+         * Return: nothing; a file left half written by an error is deleted.
+         */
+        fun save(input: InputStream, target: File, onBytes: (Long) -> Unit) {
+            try {
+                input.use { source ->
+                    target.outputStream().use { out ->
+                        val buffer = ByteArray(COPY_BUFFER_BYTES)
+                        var done = 0L
+                        while (true) {
+                            val count = source.read(buffer)
+                            if (count < 0) break
+                            out.write(buffer, 0, count)
+                            done += count
+                            onBytes(done)
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                target.delete()
+                throw e
+            }
+        }
 
         /**
          * freeLocal() - a name nothing uses in a folder of the PC

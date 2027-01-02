@@ -15,6 +15,7 @@ import io.github.thamichele.smbcommander.core.Conflict
 import io.github.thamichele.smbcommander.core.DiskSpace
 import io.github.thamichele.smbcommander.core.FileTrash
 import io.github.thamichele.smbcommander.core.FolderScan
+import io.github.thamichele.smbcommander.core.NasException
 import io.github.thamichele.smbcommander.core.NasFileSystem
 import io.github.thamichele.smbcommander.core.NasServer
 import io.github.thamichele.smbcommander.core.NasShares
@@ -23,6 +24,8 @@ import io.github.thamichele.smbcommander.core.RemotePath
 import io.github.thamichele.smbcommander.core.SmbNasFileSystem
 import io.github.thamichele.smbcommander.core.TransferLog
 import io.github.thamichele.smbcommander.core.Transfers
+import io.github.thamichele.smbcommander.core.ZipArchive
+import io.github.thamichele.smbcommander.core.ZipExtract
 import io.github.thamichele.smbcommander.desktop.data.EditSessions
 import io.github.thamichele.smbcommander.desktop.data.Folder
 import io.github.thamichele.smbcommander.desktop.data.Keyring
@@ -35,6 +38,11 @@ import io.github.thamichele.smbcommander.desktop.data.VideoFrameReader
 import io.github.thamichele.smbcommander.desktop.data.cleanEnvironment
 import io.github.thamichele.smbcommander.desktop.data.isAccessDenied
 import io.github.thamichele.smbcommander.desktop.data.readable
+import io.github.thamichele.smbcommander.desktop.media.MediaCenter
+import io.github.thamichele.smbcommander.desktop.media.PhotoFile
+import io.github.thamichele.smbcommander.desktop.media.isPhoto
+import io.github.thamichele.smbcommander.desktop.media.isSong
+import io.github.thamichele.smbcommander.desktop.media.isVideo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -47,8 +55,10 @@ import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
+import org.jetbrains.skia.Image
 import java.io.File
 import java.io.IOException
+import java.util.UUID
 
 /** Elements put aside by Copy or Cut, waiting for Paste. */
 data class Clip(val items: List<RemoteEntry>, val isMove: Boolean)
@@ -82,6 +92,10 @@ class AppModel(
     private companion object {
         const val SYNC_EVERY_MS = 2_000L
         const val CLOSE_TIMEOUT_MS = 15_000L
+
+        /* A .desktop file is run by the desktop instead of being shown, and it comes from the network. */
+        const val LAUNCHER_EXTENSION = "desktop"
+        const val LAUNCHER_REFUSED = "Un file .desktop avvia un programma: scaricalo e aprilo tu, se ti fidi"
     }
 
     var settings by mutableStateOf(store.load())
@@ -131,6 +145,18 @@ class AppModel(
     var dialog by mutableStateOf<Dialog?>(null)
     var notice by mutableStateOf<Notice?>(null)
     val jobs = Jobs(scope)
+
+    /** The viewer of photos and videos, and the music. */
+    val media = MediaCenter(scope)
+
+    /** The ZIP being looked at. */
+    val archive = ArchiveBrowser(scope)
+
+    /** Something covers the list: its shortcuts must not act on files nobody sees. */
+    val isCovered: Boolean get() = media.viewed != null || media.isMusicOpen || archive.entry != null
+
+    /* Files taken out of archives to be opened: copies, thrown away at the next start. */
+    private val extractedDir get() = File(stateDir, "zip")
     private val history = mutableStateListOf<Pair<Folder, String>>()
     val canGoBack: Boolean get() = history.isNotEmpty()
 
@@ -148,6 +174,7 @@ class AppModel(
      * Return: nothing.
      */
     fun start() {
+        scope.launch { io { extractedDir.deleteRecursively() } }
         scope.launch {
             while (true) {
                 delay(SYNC_EVERY_MS)
@@ -245,6 +272,10 @@ class AppModel(
 
     private suspend fun disconnect() {
         jobs.list.toList().forEach(jobs::stop)
+        archive.close()
+        // the files being played are closed on the NAS before the connection is
+        val closing = media.close()
+        io { closing.forEach { it.join() } }
         val old = fs
         fs = null
         thumbnails = null
@@ -547,18 +578,37 @@ class AppModel(
     }
 
     /**
-     * open() - enters a folder, or opens a file with the program of the PC
+     * open() - enters a folder, or opens a file: photos, videos, songs and ZIP archives here, the others outside
      * @param entry the element
+     *
+     * The other photos and videos of the list, or its other songs, follow the one opened.
      *
      * Return: nothing.
      */
     fun open(entry: RemoteEntry) {
-        if (entry.isDirectory) return go(entry.path)
-        // the desktop would run it instead of showing it, and it comes from the network
-        if (entry.extension == "desktop") {
-            notice = Notice("Un file .desktop avvia un programma: scaricalo e aprilo tu, se ti fidi")
+        val nas = fs ?: return
+        fun isViewable(e: RemoteEntry) = e.isPhoto || (e.isVideo && media.canPlay)
+        when {
+            entry.isDirectory -> go(entry.path)
+            isViewable(entry) -> media.view(nas, rows.filter(::isViewable), entry)
+            entry.isSong && media.canPlay -> media.play(nas, rows.filter { it.isSong }, entry)
+            ZipArchive.isZip(entry.name) -> archive.open(nas, entry)
+            else -> openOutside(entry)
+        }
+    }
+
+    /**
+     * openOutside() - opens a file with the program the PC has for it; what is saved there goes back to the NAS
+     * @param entry the file
+     *
+     * Return: nothing.
+     */
+    fun openOutside(entry: RemoteEntry) {
+        if (entry.extension == LAUNCHER_EXTENSION) {
+            notice = Notice(LAUNCHER_REFUSED)
             return
         }
+        media.pause()
         val nas = fs ?: return
         val sessions = edits ?: return
         jobs.add("Apertura di «${entry.name}»", onDone = {}) { listener ->
@@ -570,6 +620,83 @@ class AppModel(
             }
             launchFile(local)
         }
+    }
+
+    /**
+     * openFromArchive() - takes a file out of the archive on the screen and opens it with the program of the PC
+     * @param item the file
+     *
+     * It is a copy: what is changed there goes neither into the archive nor to the NAS.
+     *
+     * Return: nothing.
+     */
+    fun openFromArchive(item: ZipArchive.Entry) {
+        val nas = fs ?: return
+        val zip = archive.entry ?: return
+        if (RemotePath.extension(item.name) == LAUNCHER_EXTENSION) {
+            notice = Notice(LAUNCHER_REFUSED)
+            return
+        }
+        jobs.add("Apertura di «${item.name}»", onDone = {}) { listener ->
+            // a folder of its own: two archives may hold files with the same name
+            val dir = PrivateFiles.makeDir(File(PrivateFiles.makeDir(extractedDir), UUID.randomUUID().toString()))
+            val local = File(dir, item.name)
+            nas.openRandom(zip.share, zip.path).use { reader ->
+                LocalTransfers.save(ZipArchive.read(reader).open(item), local) { listener.onProgress(item.name, it, item.size) }
+            }
+            launchFile(local)
+        }
+    }
+
+    /**
+     * extractFromArchive() - extracts part of the archive on the screen next to it, on the NAS
+     * @param item a file or folder of the archive, or null for everything, into a new folder named after it
+     *
+     * Return: nothing.
+     */
+    fun extractFromArchive(item: ZipArchive.Entry?) {
+        val nas = fs ?: return
+        val zip = archive.entry ?: return
+        val toShare = zip.share
+        val folder = RemotePath.parent(zip.path)
+        val base = if (item == null) "" else RemotePath.parent(item.path)
+        val name = item?.name ?: zip.name.substringBeforeLast('.').ifEmpty { zip.name }
+        val toDir = if (item == null) RemotePath.child(folder, name) else folder
+        askClashes(nas, toShare, folder, listOf(name)) { conflict ->
+            val log = TransferLog()
+            jobs.add("Estrazione di «$name»", onDone = ::reload) { listener ->
+                nas.openRandom(toShare, zip.path).use { reader ->
+                    val content = ZipArchive.read(reader)
+                    if (item == null && nas.stat(toShare, toDir) == null) nas.createDirectory(toShare, toDir)
+                    ZipExtract.extract(
+                        nas, content, content.filesUnder(item?.path.orEmpty()), base, toShare, toDir, conflict, log,
+                        listener::onProgress,
+                    )
+                }
+                scope.launch { notice = Notice("Estratto in ${NasShares.display(toShare, toDir)}") }
+            }
+        }
+    }
+
+    /**
+     * readPhoto() - reads a photo for the viewer
+     * @param entry the photo
+     *
+     * Context: blocking, unlike the other functions: called on an IO thread.
+     * Return: the picture, to be closed by the caller; throws when it cannot be read.
+     */
+    fun readPhoto(entry: RemoteEntry): Image = PhotoFile.load(fs ?: throw NasException("NAS non collegato"), entry)
+
+    /**
+     * discardViewed() - moves the file shown by the viewer to the bin, and shows the next one
+     *
+     * Return: nothing.
+     */
+    fun discardViewed() {
+        val entry = media.viewed ?: return
+        click(entry, isCtrl = false, isShift = false)
+        media.dropPage()
+        discardSelection()
     }
 
     private suspend fun syncEdits() {

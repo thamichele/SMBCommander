@@ -63,9 +63,9 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
 
-      # the library that plays videos and music: without it the tests of the players are skipped
-      - name: Install libmpv
-        run: sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends libmpv2
+      # the libraries that play videos and music and open HEIC photos: without them their tests are skipped
+      - name: Install libmpv and libheif
+        run: sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends libmpv2 libheif1 libheif-plugin-libde265
 
       - name: Test and build the Linux app
         run: ./gradlew --no-daemon :desktop:test :desktop:createDistributable
