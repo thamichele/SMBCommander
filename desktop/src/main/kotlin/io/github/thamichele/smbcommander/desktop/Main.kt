@@ -96,7 +96,7 @@ private fun lockInstance(): FileLock? =
 @Composable
 private fun ApplicationScope.MainWindow() {
     val scope = rememberCoroutineScope()
-    val model = remember { 
+    val model = remember {
         AppModel(
             scope, SettingsStore(Config.settingsDir()), Keyring(), Config.stateDir(),
             videoFrames = VideoFrameReader(VideoFrames::read),
