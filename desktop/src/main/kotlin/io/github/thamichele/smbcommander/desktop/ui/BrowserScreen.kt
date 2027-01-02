@@ -104,6 +104,7 @@ private fun Sidebar(model: AppModel) {
             Text("Tema scuro")
             Switch(model.settings.isDark, model::setDark)
         }
+        VersionLabel(Modifier.padding(8.dp))
     }
 }
 
