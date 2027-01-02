@@ -4,6 +4,7 @@
  */
 package io.github.thamichele.smbcommander.desktop
 
+import io.github.thamichele.smbcommander.core.Conflict
 import io.github.thamichele.smbcommander.desktop.data.Folder
 import io.github.thamichele.smbcommander.desktop.data.Keyring
 import io.github.thamichele.smbcommander.desktop.data.SettingsStore
@@ -21,6 +22,8 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -100,7 +103,7 @@ class AppModelTest {
 
     private fun folderWith(vararg files: String): Pair<MemoryNas, AppModel> {
         val nas = nas("Casa")
-        files.forEach { nas.file("Casa", it).writeText("prova") }
+        files.forEach { nas.file("Casa", it).apply { parentFile.mkdirs() }.writeText("prova") }
         val model = signIn(nas)
         model.addFolder("Casa")
         waitFor { model.rows.size == files.size }
@@ -158,5 +161,72 @@ class AppModelTest {
         model.archive.up()
         model.archive.up()
         assertEquals(null, model.archive.entry)
+    }
+
+    @Test
+    fun `cut files stay in the clipboard until the user says what to do with the names taken`() {
+        val (nas, model) = folderWith("a.txt", "altra/a.txt")
+        model.click(model.rows.first { it.name == "a.txt" }, isCtrl = false, isShift = false)
+        model.copySelection(isMove = true)
+        model.go("altra")
+        waitFor { model.rows.any { it.path == "altra/a.txt" } }
+        model.paste()
+        waitFor { model.dialog is Dialog.Clash }
+        val clash = model.dialog as Dialog.Clash
+        model.dialog = null
+        assertEquals(listOf("a.txt"), model.clip?.items?.map { it.name })
+        clash.go(Conflict.KeepBoth)
+        waitFor { !nas.file("Casa", "a.txt").exists() && !model.jobs.isRunning }
+        assertEquals(null, model.clip)
+    }
+
+    @Test
+    fun `the results of a search stay after one of them is discarded, and the folder is read again at the end`() {
+        val (_, model) = folderWith("foto-a.txt", "foto-b.txt", "note.txt")
+        model.search("foto")
+        model.searchBelow()
+        waitFor { model.found?.size == 2 && !model.isLoading }
+        model.click(model.rows.first { it.name == "foto-a.txt" }, isCtrl = false, isShift = false)
+        model.discardSelection()
+        waitFor { model.rows.size == 1 }
+        assertEquals(listOf("foto-b.txt"), model.found?.map { it.name })
+        assertEquals(emptySet<String>(), model.selected)
+        model.search("")
+        waitFor { model.rows.map { it.name } == listOf("foto-b.txt", "note.txt") }
+    }
+
+    @Test
+    fun `a connection is closed when what comes after the sign-in fails`() {
+        val nas = nas("Casa")
+        val blocked = temp.newFile("occupato")
+        val model = AppModel(
+            scope, SettingsStore(File(temp.root, "config")), Keyring("nessuno"), temp.newFolder(), openFs = { nas to "id" },
+            cacheDir = blocked,
+        )
+        model.connect("nas", "michele", "segreto", "", remember = false)
+        waitFor { model.connectError != null && !model.isConnecting }
+        assertEquals(false, model.isConnected)
+        assertEquals(1, nas.closings.get())
+    }
+
+    @Test
+    fun `stopping every transfer waits until the one running has cleaned up`() = runBlocking {
+        val jobs = Jobs(scope)
+        val isRunning = CountDownLatch(1)
+        val hasCleaned = AtomicBoolean()
+        jobs.add("lento", onDone = {}) {
+            isRunning.countDown()
+            try {
+                Thread.sleep(60_000)
+            } finally {
+                Thread.interrupted()
+                Thread.sleep(200)
+                hasCleaned.set(true)
+            }
+        }
+        isRunning.await()
+        jobs.stopAll()
+        assertTrue(hasCleaned.get())
+        assertEquals(emptyList<TransferJob>(), jobs.list.toList())
     }
 }

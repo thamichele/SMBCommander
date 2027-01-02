@@ -4,7 +4,7 @@
  * Skips a photo deleted on purpose from the gallery or already on the NAS, uploads the others verified by SHA-256.
  * Choosing the photos, the ledger and what to show the user are PhotoBackupWorker's job.
  *
- * Version: 1.31.3
+ * Version: 1.34.2
  */
 package io.github.thamichele.smbcommander.backup
 
@@ -47,14 +47,16 @@ class PhotoUploader(
      */
     fun save(item: MediaItem) {
         val hash by lazy { open(item).use { Integrity.sha256(it) } }
-        if (item.size in deletedSizes && DeletedPhotos.entry(item.size, hash) in deleted) return
+        // the size Android has on record can be wrong: an upload of another length would fail at every run
+        val size = PhotoBackupWorker.sizeOf(context, item)
+        if (size in deletedSizes && DeletedPhotos.entry(size, hash) in deleted) return
         val folder = PhotoBackupWorker.folderFor(destination.path, item, byMonth)
         fs.makeDirs(destination.share, folder, createdDirs)
         val target = RemotePath.child(folder, PhotoBackupWorker.remoteName(item))
-        val placement = BackupPlacement.find(fs, destination.share, target, item.size) { hash }
+        val placement = BackupPlacement.find(fs, destination.share, target, size) { hash }
         if (placement is BackupPlacement.Upload) {
             // the name was free a moment ago: another phone may have taken it since, and its photo stays
-            EditSync.safeUpload(fs, destination.share, placement.path, item.size, { open(item) }, replace = false)
+            EditSync.safeUpload(fs, destination.share, placement.path, size, { open(item) }, replace = false)
         }
     }
 

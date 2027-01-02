@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -47,7 +48,13 @@ import io.github.thamichele.smbcommander.ui.AppIcons
 
 private const val NOTE_SHARE = 0.4f
 private const val NOTE_GROUND_ALPHA = 0.15f
+private const val SONG_SHARE = 0.21f
+private val SONG_MAX = 220.dp
 private val COVER_SIZE = 280.dp
+private val COVER_MIN = 96.dp
+
+/* Title on two lines, seek line, buttons and volume, with the space between them. */
+private val CONTROLS_HEIGHT = 310.dp
 
 private val RemoteEntry.songName: String get() = name.substringBeforeLast('.')
 
@@ -66,23 +73,27 @@ fun MusicBar(media: MediaCenter) {
     if (media.songs.isEmpty()) return
     val p = LocalPalette.current
     HorizontalDivider()
-    Row(
-        Modifier.fillMaxWidth().background(p.raised).padding(horizontal = 12.dp, vertical = 6.dp),
-        Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
-    ) {
+    BoxWithConstraints(Modifier.fillMaxWidth().background(p.raised)) {
+        // in a narrow window the title gives its room to the seek line
+        val songWidth = (maxWidth * SONG_SHARE).coerceAtMost(SONG_MAX)
         Row(
-            Modifier.width(220.dp).clip(RoundedCornerShape(10.dp)).clickable { media.isMusicOpen = true }.padding(4.dp),
-            Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+            Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
         ) {
-            Cover(media, 40.dp)
-            Column {
-                Text(titleOf(player), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Subtitle(media, player, maxLines = 1)
+            Row(
+                Modifier.width(songWidth).clip(RoundedCornerShape(10.dp)).clickable { media.isMusicOpen = true }.padding(4.dp),
+                Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
+            ) {
+                Cover(media, 40.dp)
+                Column {
+                    Text(titleOf(player), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Subtitle(media, player, maxLines = 1)
+                }
             }
+            SongTransport(media, player)
+            SeekLine(player, Modifier.weight(1f))
+            IconButton(media::stopMusic) { Icon(AppIcons.Close, "Ferma la musica") }
         }
-        SongTransport(media, player)
-        SeekLine(player, Modifier.weight(1f))
-        IconButton(media::stopMusic) { Icon(AppIcons.Close, "Ferma la musica") }
     }
 }
 
@@ -103,19 +114,28 @@ fun MusicScreen(media: MediaCenter) {
                 IconButton(media::stopMusic) { Icon(AppIcons.Close, "Ferma e chiudi il lettore") }
             }
             Row(Modifier.fillMaxSize().padding(24.dp), Arrangement.spacedBy(32.dp)) {
-                Column(
-                    Modifier.weight(1f).fillMaxHeight(), Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
-                    Alignment.CenterHorizontally,
-                ) {
-                    Cover(media, COVER_SIZE)
-                    Text(titleOf(player), style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
-                    Subtitle(media, player)
-                    SeekLine(player)
-                    SongTransport(media, player)
-                    Volume(player)
-                }
+                Song(media, player, Modifier.weight(1f).fillMaxHeight())
                 if (media.songs.size > 1) Queue(media, Modifier.weight(1f).fillMaxHeight())
             }
+        }
+    }
+}
+
+/* The song with its controls; in a low window the cover gets smaller, so that the controls stay whole. */
+@Composable
+private fun Song(media: MediaCenter, player: MpvPlayer, modifier: Modifier) {
+    BoxWithConstraints(modifier) {
+        val cover = (maxHeight - CONTROLS_HEIGHT).coerceIn(COVER_MIN, COVER_SIZE)
+        Column(Modifier.fillMaxSize(), Arrangement.spacedBy(12.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
+            Cover(media, cover)
+            Text(
+                titleOf(player), style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center,
+                maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
+            Subtitle(media, player, maxLines = 2)
+            SeekLine(player)
+            SongTransport(media, player)
+            Volume(player)
         }
     }
 }

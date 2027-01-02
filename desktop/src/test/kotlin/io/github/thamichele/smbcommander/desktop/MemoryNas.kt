@@ -32,6 +32,9 @@ class MemoryNas(val root: File) : NasFileSystem {
     /** Files open at random positions and not closed yet. */
     val openFiles = AtomicInteger()
 
+    /** How many times the connection was closed. */
+    val closings = AtomicInteger()
+
     /** The folders read so far. */
     val listed = mutableListOf<String>()
 
@@ -83,5 +86,7 @@ class MemoryNas(val root: File) : NasFileSystem {
         file(fromShare, from).copyTo(file(toShare, to), overwrite = true)
         return null
     }
-    override fun close() = Unit
+    override fun close() {
+        closings.incrementAndGet()
+    }
 }

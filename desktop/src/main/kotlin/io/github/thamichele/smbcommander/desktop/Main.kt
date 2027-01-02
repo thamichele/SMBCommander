@@ -57,6 +57,7 @@ import io.github.thamichele.smbcommander.desktop.ui.SetupScreen
 import io.github.thamichele.smbcommander.desktop.ui.ViewerScreen
 import kotlinx.coroutines.launch
 import java.awt.Component
+import java.awt.Dimension
 import java.io.File
 import java.io.RandomAccessFile
 import java.nio.channels.FileLock
@@ -67,6 +68,10 @@ import javax.swing.UIManager
 
 private const val ICON_FILE = "/smbcommander.png"
 private const val VOLUME_STEP = 0.05f
+
+/* In a smaller window the music player and the sign-in would not fit. */
+private const val MIN_WIDTH = 900
+private const val MIN_HEIGHT = 600
 
 /**
  * main() - starts the app
@@ -108,14 +113,18 @@ private fun ApplicationScope.MainWindow() {
     val quit = {
         isClosing = true
         scope.launch {
-            model.close()
-            exitApplication()
+            // whatever goes wrong while closing, the window must go
+            try {
+                model.close()
+            } finally {
+                exitApplication()
+            }
         }
         Unit
     }
     LaunchedEffect(Unit) { model.start() }
     val windowState = rememberWindowState(size = DpSize(1100.dp, 720.dp))
-    val fullscreen = remember { Fullscreen(windowState) }
+    val fullscreen = remember { Fullscreen(windowState, scope) }
     LaunchedEffect(model.media.viewed == null) { if (model.media.viewed == null) fullscreen.leave() }
     val icon = remember { Config::class.java.getResource(ICON_FILE)?.let { BitmapPainter(ImageIO.read(it).toComposeImageBitmap()) } }
     Window(
@@ -127,6 +136,7 @@ private fun ApplicationScope.MainWindow() {
         onPreviewKeyEvent = { onCoverShortcut(it, model, fullscreen) },
         onKeyEvent = { onShortcut(it, model, searchFocus) },
     ) {
+        LaunchedEffect(Unit) { window.minimumSize = Dimension(MIN_WIDTH, MIN_HEIGHT) }
         val upload = { model.upload(chooseFiles(window)) }
         val download = { chooseFolder(window)?.let(model::download) ?: Unit }
         AppTheme(model.settings.isDark) {

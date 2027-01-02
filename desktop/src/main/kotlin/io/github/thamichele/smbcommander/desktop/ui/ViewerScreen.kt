@@ -65,8 +65,11 @@ import io.github.thamichele.smbcommander.desktop.media.PhotoFile
 import io.github.thamichele.smbcommander.desktop.media.isVideo
 import io.github.thamichele.smbcommander.ui.AppIcons
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import org.jetbrains.skia.FilterMipmap
 import org.jetbrains.skia.FilterMode
@@ -79,6 +82,9 @@ import java.awt.image.BufferedImage
 import kotlin.math.pow
 
 private const val BARS_TIMEOUT_MS = 3_000L
+
+/* Time the desktop needs to take a window out of full screen. */
+private const val LEAVE_MS = 300L
 private const val MIN_ZOOM = 1f
 private const val MAX_ZOOM = 8f
 private const val DOUBLE_CLICK_ZOOM = 2.5f
@@ -91,8 +97,11 @@ private val NO_POINTER = PointerIcon(
 )
 
 /** The full screen of the window; leaving it gives back the window as it was. */
-class Fullscreen(private val window: WindowState) {
+class Fullscreen(private val window: WindowState, private val scope: CoroutineScope) {
     private var before = WindowPlacement.Floating
+    private var size = window.size
+    private var position = window.position
+    private var leaving: Job? = null
     val isOn: Boolean get() = window.placement == WindowPlacement.Fullscreen
 
     /**
@@ -102,7 +111,13 @@ class Fullscreen(private val window: WindowState) {
      */
     fun toggle() {
         if (isOn) return leave()
-        before = window.placement
+        // still on the way out: the window is not yet as it was, what was noted the time before holds
+        if (leaving?.isActive != true) {
+            before = window.placement
+            size = window.size
+            position = window.position
+        }
+        leaving?.cancel()
         window.placement = WindowPlacement.Fullscreen
     }
 
@@ -112,7 +127,18 @@ class Fullscreen(private val window: WindowState) {
      * Return: nothing.
      */
     fun leave() {
-        if (isOn) window.placement = before
+        if (!isOn) return
+        // a full screen turned straight into a maximized window stays full screen on Linux: first an ordinary window
+        window.placement = WindowPlacement.Floating
+        leaving = scope.launch {
+            delay(LEAVE_MS)
+            if (before == WindowPlacement.Floating) {
+                window.size = size
+                window.position = position
+            } else {
+                window.placement = before
+            }
+        }
     }
 }
 
@@ -156,7 +182,9 @@ fun ViewerScreen(model: AppModel, fullscreen: Fullscreen, onDownload: () -> Unit
                 if (player != null) VideoStage(player, fullscreen) else PhotoStage(model, entry)
             }
             if (!isResting) {
-                Box(Modifier.onSizeChanged { barHeights = it.height to barHeights.second }) { TopBar(model, entry, onDownload) }
+                Box(Modifier.onSizeChanged { barHeights = it.height to barHeights.second }) {
+                    TopBar(model, entry, fullscreen.isOn, onDownload)
+                }
                 Box(Modifier.align(Alignment.BottomCenter).onSizeChanged { barHeights = barHeights.first to it.height }) {
                     BottomBar(media, player, fullscreen)
                 }
@@ -166,7 +194,7 @@ fun ViewerScreen(model: AppModel, fullscreen: Fullscreen, onDownload: () -> Unit
 }
 
 @Composable
-private fun TopBar(model: AppModel, entry: RemoteEntry, onDownload: () -> Unit) {
+private fun TopBar(model: AppModel, entry: RemoteEntry, isFullscreen: Boolean, onDownload: () -> Unit) {
     val p = LocalPalette.current
     val media = model.media
     Row(Modifier.fillMaxWidth().background(p.raised).padding(6.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
@@ -178,12 +206,15 @@ private fun TopBar(model: AppModel, entry: RemoteEntry, onDownload: () -> Unit) 
                 style = MaterialTheme.typography.bodySmall, color = p.textSecondary,
             )
         }
+        // first of the icons: a click meant for the X must never land on it
+        IconButton(model::discardViewed) { Icon(AppIcons.Delete, "Sposta nel cestino", tint = p.danger) }
         IconButton({ model.openOutside(entry) }) { Icon(AppIcons.OpenWith, "Apri con app di sistema", tint = p.text) }
         IconButton({
             model.click(entry, isCtrl = false, isShift = false)
             onDownload()
         }) { Icon(AppIcons.Download, "Scarica", tint = p.text) }
-        IconButton(model::discardViewed) { Icon(AppIcons.Delete, "Sposta nel cestino", tint = p.danger) }
+        // in a window this is the place of the X of the window itself
+        if (isFullscreen) IconButton(media::closeViewer) { Icon(AppIcons.Close, "Chiudi", tint = p.text) }
     }
 }
 
@@ -242,7 +273,14 @@ private fun PhotoStage(model: AppModel, entry: RemoteEntry) {
             .pointerInput(entry) {
                 detectTapGestures(onDoubleTap = { zoomTo(if (zoom > MIN_ZOOM) MIN_ZOOM else DOUBLE_CLICK_ZOOM) })
             }
-            .pointerInput(entry) { detectDragGestures { _, drag -> if (zoom > MIN_ZOOM) offset += drag } },
+            .pointerInput(entry) {
+                detectDragGestures { _, drag ->
+                    val image = loaded.image ?: return@detectDragGestures
+                    val stage = Size(size.width.toFloat(), size.height.toFloat())
+                    // limited before and after: a zoom out meanwhile may have brought the edges closer
+                    offset = keepInside(keepInside(offset, image, stage, zoom) + drag, image, stage, zoom)
+                }
+            },
     ) {
         loaded.image?.let { drawFitted(it, zoom, offset) }
     }
@@ -277,12 +315,21 @@ private fun Problem(text: String) {
     Text(text, Modifier.padding(32.dp), color = LocalPalette.current.text, textAlign = TextAlign.Center)
 }
 
+/* [offset] no further than where an edge of the picture meets the edge of the stage; zero along a side that fits. */
+private fun keepInside(offset: Offset, image: Image, stage: Size, zoom: Float): Offset {
+    val scale = minOf(stage.width / image.width, stage.height / image.height) * zoom
+    val x = ((image.width * scale - stage.width) / 2).coerceAtLeast(0f)
+    val y = ((image.height * scale - stage.height) / 2).coerceAtLeast(0f)
+    return Offset(offset.x.coerceIn(-x, x), offset.y.coerceIn(-y, y))
+}
+
 /* Draws the whole picture as large as fits, then enlarged and moved as the user wants. */
 private fun DrawScope.drawFitted(image: Image, zoom: Float = MIN_ZOOM, offset: Offset = Offset.Zero) {
     val scale = minOf(size.width / image.width, size.height / image.height) * zoom
     val shown = Size(image.width * scale, image.height * scale)
-    val left = (size.width - shown.width) / 2 + offset.x
-    val top = (size.height - shown.height) / 2 + offset.y
+    val moved = keepInside(offset, image, size, zoom)
+    val left = (size.width - shown.width) / 2 + moved.x
+    val top = (size.height - shown.height) / 2 + moved.y
     val source = Rect.makeWH(image.width.toFloat(), image.height.toFloat())
     drawIntoCanvas {
         it.nativeCanvas.drawImageRect(image, source, Rect.makeXYWH(left, top, shown.width, shown.height), SMOOTH, null, true)

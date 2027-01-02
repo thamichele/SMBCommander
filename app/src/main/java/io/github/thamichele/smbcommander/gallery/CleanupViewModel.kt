@@ -4,7 +4,7 @@
  * Picks the photos to look at, keeps the choices on the NAS, moves the discarded ones to the bin and empties it. The
  * rules are CleanupRules' and PhotoKinds'.
  *
- * Version: 1.31.3
+ * Version: 1.34.2
  */
 package io.github.thamichele.smbcommander.gallery
 
@@ -401,6 +401,7 @@ class CleanupViewModel(application: Application) : AndroidViewModel(application)
                         app.deletedPhotos.emit(listOf(card.entry))
                     } catch (e: Exception) {
                         if (e is CancellationException) throw e
+                        takeBack(action)
                         _state.update { it.copy(error = "«${card.entry.name}» non spostata nel cestino: ${e.readable()}") }
                     }
                 }
@@ -409,6 +410,18 @@ class CleanupViewModel(application: Application) : AndroidViewModel(application)
             }
         }
         scheduleFlush()
+    }
+
+    /* Private: a discard that failed: the photo is still in its folder, so its card comes back and is not counted. */
+    private fun takeBack(action: Action.Discard) {
+        val more = synchronized(history) {
+            // already undone by the user meanwhile: that put the card back
+            if (!history.remove(action)) return
+            history.isNotEmpty()
+        }
+        _state.update {
+            it.copy(decided = it.decided - action.card.entry.path, canUndo = more, discardedCount = it.discardedCount - 1)
+        }
     }
 
     /**

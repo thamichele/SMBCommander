@@ -164,6 +164,10 @@ class Thumbnails(
             // not decodable, or no decoder; what the NAS did not give is asked again when the preview comes back
             if (e is UndecodableException || e is UnsupportedOperationException) unreadable += target.name
             return
+        } catch (_: OutOfMemoryError) {
+            // not an Exception: a huge photo would close the app instead of staying without a preview
+            unreadable += target.name
+            return
         }
         if (created.incrementAndGet() % TRIM_EVERY == 0) trim()
     }

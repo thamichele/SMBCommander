@@ -4,7 +4,7 @@
  * Copies new photos (and videos, if chosen) from the chosen albums to the NAS, each one verified by SHA-256; skips
  * those deleted on purpose from the gallery. Never deletes anything on the phone.
  *
- * Version: 1.31.3
+ * Version: 1.34.2
  */
 package io.github.thamichele.smbcommander.backup
 
@@ -14,6 +14,7 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import androidx.core.app.NotificationCompat
@@ -209,15 +210,29 @@ class PhotoBackupWorker(context: Context, params: WorkerParameters) : CoroutineW
          *
          * Return: a stream the caller closes.
          */
-        fun openOriginal(context: Context, item: MediaItem): InputStream {
-            val uri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+        fun openOriginal(context: Context, item: MediaItem): InputStream =
+            context.contentResolver.openInputStream(originalUri(context, item)) ?: throw IllegalStateException("file non leggibile")
+
+        /**
+         * sizeOf() - the length of a photo as uploaded
+         * @param context to reach MediaStore
+         * @param item the photo
+         *
+         * Return: the length of the file itself, or the one on record when the file does not tell it.
+         */
+        fun sizeOf(context: Context, item: MediaItem): Long {
+            val length = context.contentResolver.openFileDescriptor(originalUri(context, item), "r")?.use { it.statSize } ?: 0
+            return if (length > 0) length else item.size
+        }
+
+        /* Private: the address that gives the untouched file, where Android has one. */
+        private fun originalUri(context: Context, item: MediaItem): Uri =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
                 ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_MEDIA_LOCATION) ==
                 PackageManager.PERMISSION_GRANTED
             ) {
                 MediaStore.setRequireOriginal(item.uri)
             } else item.uri
-            return context.contentResolver.openInputStream(uri) ?: throw IllegalStateException("file non leggibile")
-        }
 
         /**
          * mediaPermissions() - the permissions to read the photos of the phone on this Android version
