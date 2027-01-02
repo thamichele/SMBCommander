@@ -3,8 +3,8 @@
 Storia delle versioni di SMBCommander, la più recente in alto. Le versioni fino alla 1.19.0 sono descritte nelle
 [release su GitHub](https://github.com/thamichele/SMBCommander/releases).
 
-## 1.32.0 — 2027-01-02
-**SMBCommander per PC Linux**
+## 1.32.1 — 2027-01-02
+**SMBCommander per PC Linux** (la 1.32.0 è stata solo un pacchetto di prova)
 - Aggiunto: l'app per PC, con pacchetti per Arch Linux e per Debian e Ubuntu in ogni release
 - Aggiunto: repository per pacman e per apt, così l'app per PC si aggiorna insieme al sistema
 - Aggiunto: sul PC, come su Android, si vedono e si caricano solo le cartelle del NAS che aggiungi
