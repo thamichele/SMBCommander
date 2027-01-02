@@ -8,6 +8,9 @@ MAX_WAIT_SEC=40
 
 smbcommander --version
 
+# a virtual screen has no graphics card: without this the log fills with the failed attempts to use one
+export SKIKO_RENDER_API=SOFTWARE
+
 xvfb-run -a bash -euc '
     smbcommander > /tmp/smbcommander.log 2>&1 &
     for ((i = 0; i < '"$MAX_WAIT_SEC"'; i++)); do
