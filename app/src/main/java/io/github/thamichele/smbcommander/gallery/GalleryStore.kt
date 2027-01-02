@@ -9,8 +9,8 @@
 package io.github.thamichele.smbcommander.gallery
 
 import io.github.thamichele.smbcommander.core.RemoteEntry
+import io.github.thamichele.smbcommander.core.cacheKey
 import io.github.thamichele.smbcommander.data.SavedFolder
-import io.github.thamichele.smbcommander.data.cacheKey
 import org.json.JSONArray
 import java.io.File
 

@@ -18,6 +18,8 @@ data class Settings(
     /** The only folders shown, in the order they were added. */
     val folders: List<Folder> = emptyList(),
     val isDark: Boolean = false,
+    /** Folders are shown in blocks, with previews, instead of rows. */
+    val isGrid: Boolean = false,
 )
 
 /** Reads and writes [Settings] in [dir]. */
@@ -44,6 +46,7 @@ class SettingsStore(private val dir: File) {
             serverId = text("serverId"),
             folders = text("folders").split(FOLDER_SEPARATOR).mapNotNull(Folder::parse),
             isDark = text("dark").toBoolean(),
+            isGrid = text("grid").toBoolean(),
         )
     }
 
@@ -64,6 +67,7 @@ class SettingsStore(private val dir: File) {
                 "serverId" to settings.serverId,
                 "folders" to settings.folders.joinToString(FOLDER_SEPARATOR) { it.fullPath },
                 "dark" to settings.isDark.toString(),
+                "grid" to settings.isGrid.toString(),
             ),
         )
     }

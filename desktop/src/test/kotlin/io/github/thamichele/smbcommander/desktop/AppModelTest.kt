@@ -33,7 +33,7 @@ class AppModelTest {
 
     private fun signIn(nas: MemoryNas): AppModel {
         val store = SettingsStore(File(temp.root, "config"))
-        val model = AppModel(scope, store, Keyring("nessuno"), temp.newFolder(), openFs = { nas to "id" })
+        val model = AppModel(scope, store, Keyring("nessuno"), temp.newFolder(), openFs = { nas to "id" }, cacheDir = File(temp.root, "cache"))
         model.connect("nas", "michele", "segreto", "", remember = false)
         waitFor { model.isConnected && !model.isConnecting }
         return model

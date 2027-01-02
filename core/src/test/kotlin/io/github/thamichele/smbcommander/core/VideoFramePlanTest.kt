@@ -2,50 +2,47 @@
 /*
  * VideoFramePlanTest.kt - tests of the moments of a video's animated preview
  *
- * Version: 1.27.0
+ * Version: 1.33.0
  */
 package io.github.thamichele.smbcommander.core
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VideoFramePlanTest {
 
     @Test
-    fun longVideoGetsStartTenSecondsAndMiddle() {
-        assertEquals(listOf(2_000L, 10_000L, 300_000L), VideoFramePlan.positions(600_000))
+    fun longVideoGetsTenFramesSpreadOverItsLength() {
+        val positions = VideoFramePlan.positions(600_000)
+        assertEquals(VideoFramePlan.MAX_FRAMES, positions.size)
+        assertEquals(10_000L, positions.first())
+        assertEquals(590_000L, positions.last())
+        assertEquals(1, positions.zipWithNext { a, b -> (b - a) / 100 }.distinct().size)
     }
 
     @Test
-    fun middleBeforeTenSecondsIsSortedFirst() {
-        // 16 s: the middle (8 s) comes before the ten seconds
-        assertEquals(listOf(2_000L, 8_000L, 10_000L), VideoFramePlan.positions(16_000))
+    fun tenSecondsAreEnoughForTenFrames() {
+        assertEquals((500L..9_500L step 1_000L).toList(), VideoFramePlan.positions(10_000))
     }
 
     @Test
-    fun shortVideoKeepsFramesApartAndAwayFromTheEnd() {
-        // 6 s: 2 s, middle 3 s (too close, dropped), 10 s moved to 5.5 s
-        assertEquals(listOf(2_000L, 5_500L), VideoFramePlan.positions(6_000))
-    }
-
-    @Test
-    fun veryShortVideoGetsOneFrame() {
-        // 1.5 s: the middle (0.75 s) comes first, the others are too close to it
-        assertEquals(listOf(750L), VideoFramePlan.positions(1_500))
+    fun shortVideoGetsFewerFramesInsideItsLength() {
+        assertEquals(listOf(150L, 1_050L, 1_950L, 2_850L), VideoFramePlan.positions(3_000))
+        assertEquals(listOf(250L), VideoFramePlan.positions(500))
     }
 
     @Test
     fun unknownLengthGetsOneFrame() {
-        assertEquals(listOf(VideoFramePlan.EARLY_MS), VideoFramePlan.positions(0))
-        assertEquals(listOf(VideoFramePlan.EARLY_MS), VideoFramePlan.positions(-1))
+        assertEquals(1, VideoFramePlan.positions(0).size)
+        assertEquals(1, VideoFramePlan.positions(-1).size)
     }
 
     @Test
-    fun neverMoreThanMaxFrames() {
-        for (length in listOf(20_000L, 60_000L, 3_600_000L)) {
-            val positions = VideoFramePlan.positions(length)
-            assert(positions.size <= VideoFramePlan.MAX_FRAMES)
-            assertEquals(positions.sorted(), positions)
-        }
+    fun onlyShortVideosNeedExactFrames() {
+        assertTrue(VideoFramePlan.isExact(8_000))
+        assertFalse(VideoFramePlan.isExact(600_000))
+        assertFalse(VideoFramePlan.isExact(0))
     }
 }

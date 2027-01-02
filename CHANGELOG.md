@@ -3,6 +3,15 @@
 Storia delle versioni di SMBCommander, la più recente in alto. Le versioni fino alla 1.19.0 sono descritte nelle
 [release su GitHub](https://github.com/thamichele/SMBCommander/releases).
 
+## 1.33.0 — 2027-01-02
+- Aggiunto: vista a blocchi nell'app per PC Linux, con le miniature di foto e video
+- Aggiunto: vista a blocchi anche nella schermata iniziale di Android («Le mie cartelle»)
+- Aggiunto: nella vista a blocchi le cartelle mostrano le foto e i video che contengono, come in Windows. Se dentro ci
+  sono solo altre cartelle, l'anteprima viene da quelle
+- Modificato: l'anteprima animata dei video passa da tre a dieci fotogrammi, dall'inizio alla fine del video, uno al
+  secondo. I video sotto i 7 secondi circa ne mostrano di meno
+- Modificato: le anteprime animate già in cache si rifanno, una volta sola
+
 ## 1.32.1 — 2027-01-02
 **SMBCommander per PC Linux** (la 1.32.0 è stata solo un pacchetto di prova)
 - Aggiunto: l'app per PC, con pacchetti per Arch Linux e per Debian e Ubuntu in ogni release

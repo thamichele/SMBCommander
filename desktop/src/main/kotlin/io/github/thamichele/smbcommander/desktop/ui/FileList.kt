@@ -2,6 +2,7 @@
 /*
  * FileList.kt - the rows of a folder, with mouse, right-click menu and files dropped from other windows
  *
+ * The same folder in blocks is in FileBlocks.kt, which takes clicks, menu and icons from here.
  * Shows what AppModel holds and sends every action back to it.
  */
 package io.github.thamichele.smbcommander.desktop.ui
@@ -60,6 +61,7 @@ import io.github.thamichele.smbcommander.desktop.AppModel
 import io.github.thamichele.smbcommander.desktop.Dialog
 import io.github.thamichele.smbcommander.desktop.Listing
 import io.github.thamichele.smbcommander.desktop.SortBy
+import io.github.thamichele.smbcommander.desktop.data.Thumbnails
 import io.github.thamichele.smbcommander.ui.AppIcons
 import java.awt.datatransfer.DataFlavor
 import java.io.File
@@ -73,7 +75,6 @@ private val DATE_WIDTH = 150.dp
 private val DATE_FORMAT = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm")
 
 private val IMAGES = setOf("jpg", "jpeg", "png", "gif", "webp", "heic", "bmp", "tif", "tiff", "svg")
-private val VIDEOS = setOf("mp4", "mkv", "avi", "mov", "webm", "m4v", "mpg", "mpeg")
 private val SOUNDS = setOf("mp3", "flac", "ogg", "opus", "wav", "m4a", "aac")
 private val ARCHIVES = setOf("zip", "7z", "rar", "gz", "xz", "zst", "tar", "bz2")
 private val DOCUMENTS = setOf("pdf", "doc", "docx", "odt", "txt", "md", "xls", "xlsx", "ods", "csv", "ppt", "pptx", "odp")
@@ -101,6 +102,8 @@ fun FileList(model: AppModel, onDownload: () -> Unit) {
                 rows.isEmpty() && !model.isLoading -> Message(
                     if (model.filter.isBlank()) "Cartella vuota. Trascina qui dei file per caricarli." else "Nessun risultato"
                 )
+                // the results of a search say in which folder they are: only the rows have room for it
+                model.settings.isGrid && model.found == null -> FileBlocks(model, rows, onDownload)
                 else -> Rows(model, rows, onDownload)
             }
             if (model.isLoading) CircularProgressIndicator(Modifier.align(Alignment.Center))
@@ -108,21 +111,33 @@ fun FileList(model: AppModel, onDownload: () -> Unit) {
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun Rows(model: AppModel, rows: List<RemoteEntry>, onDownload: () -> Unit) {
     val state = rememberLazyListState()
     Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), state) {
-            items(rows, key = { it.path }) { entry ->
-                ContextMenuArea(items = {
-                    if (entry.path !in model.selected) model.click(entry, isCtrl = false, isShift = false)
-                    menuOf(model, entry, onDownload)
-                }) { FileRow(model, entry) }
-            }
+            items(rows, key = { it.path }) { entry -> EntryArea(model, entry, onDownload) { FileRow(model, entry) } }
         }
         VerticalScrollbar(rememberScrollbarAdapter(state), Modifier.align(Alignment.CenterEnd).fillMaxHeight())
     }
+}
+
+/**
+ * EntryArea() - the right-click menu around an element, which selects it as a click does
+ * @param model the app
+ * @param entry the element
+ * @param onDownload asks where to save the selected elements
+ * @param content the row or block
+ *
+ * Return: nothing.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun EntryArea(model: AppModel, entry: RemoteEntry, onDownload: () -> Unit, content: @Composable () -> Unit) {
+    ContextMenuArea(items = {
+        if (entry.path !in model.selected) model.click(entry, isCtrl = false, isShift = false)
+        menuOf(model, entry, onDownload)
+    }, content = content)
 }
 
 private fun menuOf(model: AppModel, entry: RemoteEntry, onDownload: () -> Unit): List<ContextMenuItem> = listOfNotNull(
@@ -153,9 +168,15 @@ private fun Header(model: AppModel, label: String, column: SortBy, modifier: Mod
     )
 }
 
+/**
+ * entryClicks() - selects an element at the first click and opens it at the second
+ * @param model the app
+ * @param entry the element
+ *
+ * Return: the modifier with the clicks added.
+ */
 @Composable
-private fun FileRow(model: AppModel, entry: RemoteEntry) {
-    val p = LocalPalette.current
+internal fun Modifier.entryClicks(model: AppModel, entry: RemoteEntry): Modifier {
     val keys = rememberUpdatedState(LocalWindowInfo.current.keyboardModifiers)
     // the selection answers at the first click, without waiting to see whether a second one comes
     val lastClick = remember { longArrayOf(0) }
@@ -166,10 +187,16 @@ private fun FileRow(model: AppModel, entry: RemoteEntry) {
         lastClick[0] = if (isDouble) 0 else now
         if (isDouble) model.open(entry) else model.click(entry, keys.value.isCtrlPressed, keys.value.isShiftPressed)
     }
+    return clickable(remember { MutableInteractionSource() }, indication = null, onClick = onClick)
+}
+
+@Composable
+private fun FileRow(model: AppModel, entry: RemoteEntry) {
+    val p = LocalPalette.current
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 8.dp).clip(RoundedCornerShape(10.dp))
             .background(if (entry.path in model.selected) p.selection else Color.Transparent)
-            .clickable(remember { MutableInteractionSource() }, indication = null, onClick = onClick)
+            .entryClicks(model, entry)
             .padding(horizontal = 8.dp, vertical = 7.dp),
         Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
     ) {
@@ -192,10 +219,10 @@ private fun FileRow(model: AppModel, entry: RemoteEntry) {
 
 private fun dateOf(millis: Long): String = DATE_FORMAT.format(Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()))
 
-private fun iconOf(entry: RemoteEntry, p: Palette): Pair<ImageVector, Color> = when {
+internal fun iconOf(entry: RemoteEntry, p: Palette): Pair<ImageVector, Color> = when {
     entry.isDirectory -> AppIcons.Folder to p.accent
     entry.extension in IMAGES -> AppIcons.Image to p.image
-    entry.extension in VIDEOS -> AppIcons.Video to p.media
+    entry.extension in Thumbnails.VIDEOS -> AppIcons.Video to p.media
     entry.extension in SOUNDS -> AppIcons.Music to p.media
     entry.extension in ARCHIVES -> AppIcons.Archive to p.textSecondary
     entry.extension in DOCUMENTS -> AppIcons.Document to p.document

@@ -3,7 +3,7 @@
  *
  * Draws the list or grid, the selection, the search and the dialogs; every action is AppViewModel's.
  *
- * Version: 1.30.0
+ * Version: 1.33.0
  */
 package io.github.thamichele.smbcommander.ui
 
@@ -248,7 +248,7 @@ private fun FolderHeader(
         },
     ) {
         ToolButton(AppIcons.Search, "Cerca in questa cartella", { vm.setSearching(true) })
-        ToolButton(if (state.grid) AppIcons.List else AppIcons.Grid, if (state.grid) "Vista elenco" else "Vista griglia", vm::toggleGrid)
+        ToolButton(if (state.grid) AppIcons.List else AppIcons.Grid, if (state.grid) "Vista elenco" else "Vista a blocchi", vm::toggleGrid)
         FolderMenu(vm, screen, state, onInfo)
     }
 }
@@ -542,7 +542,7 @@ private fun GridTile(entry: RemoteEntry, actions: EntryActions) {
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Box(Modifier.fillMaxWidth().aspectRatio(1f)) {
-            Preview(entry, null)
+            if (entry.isDirectory) FolderBlock(entry, Modifier.fillMaxSize()) else Preview(entry, null)
             if (isSelected) SelectedMark(Modifier.align(Alignment.TopStart).padding(6.dp), size = 20.dp)
         }
         Text(

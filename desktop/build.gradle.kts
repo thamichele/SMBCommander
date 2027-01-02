@@ -22,12 +22,12 @@ kotlin {
     }
 }
 
-// the line icons are the ones of the Android app, taken from there: one drawing for both
-val sharedIcons = tasks.register<Sync>("sharedIcons") {
-    from(rootProject.file("app/src/main/java/io/github/thamichele/smbcommander/ui/Icons.kt"))
-    into(layout.buildDirectory.dir("shared-icons"))
+// the line icons and the folder with its previews are the ones of the Android app, taken from there: one drawing for both
+val sharedDrawings = tasks.register<Sync>("sharedDrawings") {
+    from(rootProject.file("app/src/main/java/io/github/thamichele/smbcommander/ui")) { include("Icons.kt", "FolderPicture.kt") }
+    into(layout.buildDirectory.dir("shared-drawings"))
 }
-kotlin.sourceSets.main { kotlin.srcDir(sharedIcons) }
+kotlin.sourceSets.main { kotlin.srcDir(sharedDrawings) }
 
 tasks.processResources {
     from(rootProject.file("fdroid/icon.png")) { rename { "smbcommander.png" } }

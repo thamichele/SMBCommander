@@ -129,6 +129,10 @@ private fun Toolbar(model: AppModel, onUpload: () -> Unit, onDownload: () -> Uni
     Row(Modifier.fillMaxWidth().padding(4.dp).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
         IconButton(model::back, enabled = model.canGoBack || model.found != null) { Icon(AppIcons.Back, "Indietro") }
         IconButton(model::reload) { Icon(AppIcons.Refresh, "Aggiorna") }
+        val isGrid = model.settings.isGrid
+        IconButton({ model.setGrid(!isGrid) }) {
+            Icon(if (isGrid) AppIcons.List else AppIcons.Grid, if (isGrid) "Vista elenco" else "Vista a blocchi")
+        }
         Action(AppIcons.Upload, "Carica", hasShare, onUpload)
         Action(AppIcons.FolderPlus, "Nuova cartella", hasShare) { model.dialog = Dialog.NewFolder }
         Action(AppIcons.Download, "Scarica", hasSelection, onDownload)
