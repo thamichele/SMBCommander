@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: LicenseRef-Proprietary
+#
+# PKGBUILD - makes the Arch Linux package from the app already built by "./gradlew :desktop:createDistributable"
+#
+# Run "makepkg" in this folder of the repository: no source is downloaded.
+# Maintainer: thamichele <169723012+thamichele@users.noreply.github.com>
+pkgname=smbcommander
+pkgver=$(sed -n 's/^appVersion=//p' "${BASH_SOURCE[0]%/*}/../../gradle.properties")
+pkgrel=1
+pkgdesc='File manager per il NAS di casa, via SMB'
+arch=('x86_64')
+url='https://github.com/thamichele/SMBCommander'
+license=('LicenseRef-Proprietary')
+# the libraries are those the window (Skia, AWT) loads, and without any font it does not open; secret-tool, in
+# libsecret, keeps the password in the keyring
+depends=('glibc' 'libgcc' 'libstdc++' 'libglvnd' 'fontconfig' 'ttf-font' 'libx11' 'libxext' 'libxi' 'libxrender'
+         'libxtst' 'xdg-utils' 'libsecret')
+# the app brings its own Java: stripping it or packing debug files only makes it break or grow
+options=('!strip' '!debug')
+
+package() {
+    "$startdir/stage.sh" "$startdir/../../desktop/build/compose/binaries/main/app/smbcommander" "$pkgdir"
+}

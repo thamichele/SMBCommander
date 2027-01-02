@@ -15,3 +15,4 @@ dependencyResolutionManagement {
 rootProject.name = "SMBCommander"
 include(":core")
 include(":app")
+include(":desktop")

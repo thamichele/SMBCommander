@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=SMBCommander
+GenericName=File manager per il NAS
+Comment=Gestisce i file del NAS di casa via SMB
+Exec=smbcommander
+Icon=smbcommander
+Terminal=false
+Categories=Utility;FileTools;Network;
+Keywords=nas;smb;samba;file;
+StartupWMClass=io-github-thamichele-smbcommander-desktop-MainKt

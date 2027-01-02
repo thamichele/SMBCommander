@@ -3,6 +3,17 @@
 Storia delle versioni di SMBCommander, la più recente in alto. Le versioni fino alla 1.19.0 sono descritte nelle
 [release su GitHub](https://github.com/thamichele/SMBCommander/releases).
 
+## 1.32.1 — 2027-01-02
+**SMBCommander per PC Linux** (la 1.32.0 è stata solo un pacchetto di prova)
+- Aggiunto: l'app per PC, con pacchetti per Arch Linux e per Debian e Ubuntu in ogni release
+- Aggiunto: repository per pacman e per apt, così l'app per PC si aggiorna insieme al sistema
+- Aggiunto: sul PC, come su Android, si vedono e si caricano solo le cartelle del NAS che aggiungi
+- Aggiunto: sul PC si sfogliano le cartelle del NAS, si caricano (anche trascinandoli) e si scaricano file e cartelle,
+  si copia, sposta, rinomina, si usa il cestino e si cerca anche nelle sottocartelle
+- Aggiunto: un file aperto dal PC con il suo programma torna sul NAS a ogni salvataggio, senza mai sovrascrivere le
+  modifiche fatte da altri
+- L'app Android non cambia
+
 ## 1.31.3 — 2026-12-31
 Release di sicurezza, stabilità e velocità: l'aspetto dell'app non cambia.
 
