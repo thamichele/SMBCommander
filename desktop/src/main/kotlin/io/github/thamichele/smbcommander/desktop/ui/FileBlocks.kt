@@ -36,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -188,22 +189,28 @@ private fun FolderBlock(thumbnails: Thumbnails?, folder: RemoteEntry) {
 /* The small copy of a file, or null while it is being made and when there is none. */
 @Composable
 private fun rememberPicture(thumbnails: Thumbnails, entry: RemoteEntry): ImageBitmap? {
-    val picture by produceState(Recent[entry], thumbnails, entry) {
-        if (value != null) return@produceState
-        val file = thumbnails.cached(entry) ?: run {
-            delay(SETTLE_MS)
-            thumbnails.picture(entry)
+    // key(): without it another file in the same place would keep the picture of the one before
+    val picture = key(thumbnails, entry) {
+        produceState(Recent[entry]) {
+            if (value != null) return@produceState
+            val file = thumbnails.cached(entry) ?: run {
+                delay(SETTLE_MS)
+                thumbnails.picture(entry)
+            }
+            value = file?.let { load(it) }?.also { Recent[entry] = it }
         }
-        value = file?.let { load(it) }?.also { Recent[entry] = it }
     }
-    return picture
+    return picture.value
 }
 
-/* A file the cache dropped a moment ago is the same as one never made. */
+/* A file the cache dropped a moment ago is the same as one never made; a broken one goes, to be made again. */
 private suspend fun load(file: File): ImageBitmap? = withContext(Dispatchers.IO) {
     try {
         file.readBytes().decodeToImageBitmap()
     } catch (_: IOException) {
+        null
+    } catch (_: IllegalArgumentException) {
+        file.delete()
         null
     }
 }

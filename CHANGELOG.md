@@ -6,7 +6,24 @@ Storia delle versioni di SMBCommander, la più recente in alto. Le versioni fino
 ## 1.34.2 — 2027-01-02
 - Corretto: su Debian e Ubuntu il componente che apre le foto HEIC dei telefoni si installa sempre insieme all'app,
   anche dove i pacchetti consigliati sono disattivati
-- L'app Android non cambia
+
+**App per PC Linux**
+- Corretto: chiudendo una foto o un video a schermo intero la finestra torna com'era, anche se era massimizzata
+- Modificato: a schermo intero c'è la X in alto a destra, e il cestino è la prima delle icone, lontano dalla X
+- Corretto: annullando «Incolla» quando i nomi ci sono già, i file tagliati non si perdono più dagli appunti
+- Corretto: i risultati di una ricerca nelle sottocartelle non spariscono quando finisce un trasferimento
+- Corretto: chiudendo l'app durante un caricamento, il file provvisorio viene tolto dal NAS
+- Corretto: un'immagine troppo grande o un'anteprima rovinata non fanno più chiudere l'app
+- Corretto: un file cambiato sul NAS non mostra più la miniatura di prima
+- Corretto: «Dimentica NAS» cancella anche i file aperti dagli archivi ZIP
+- Corretto: posizione di colonne, campo di ricerca, lettore musicale nelle finestre piccole, foto ingrandita che usciva
+  dallo schermo e menu del tasto destro con il tema scuro
+
+**App Android**
+- Corretto: nella pulizia rapida una foto che non si riesce a scartare torna in coda e non viene contata
+- Corretto: uno scaricamento interrotto non lascia più sul telefono un file incompleto
+- Corretto: il backup salva anche le foto di cui Android dichiara una dimensione sbagliata
+- Corretto: con molte cartelle si possono scorrere le finestre «Aggiungi una cartella» e «Dove salvare le foto»
 
 ## 1.34.1 — 2027-01-02
 - Aggiunto: l'app per PC Linux mostra la sua versione in basso a sinistra

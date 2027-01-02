@@ -3,7 +3,7 @@
  *
  * Nothing of the NAS appears on its own; adding and removing folders is AppViewModel's job.
  *
- * Version: 1.33.0
+ * Version: 1.34.2
  */
 package io.github.thamichele.smbcommander.ui
 
@@ -30,7 +30,9 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -281,7 +283,8 @@ private fun AddFolderDialog(vm: AppViewModel, onDismiss: () -> Unit, onAddNas: (
         containerColor = Arancio.colors.surfaceRaised,
         title = { Text("Aggiungi una cartella", style = MaterialTheme.typography.titleLarge) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            // with the keyboard open and many shares it does not all fit
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (otherNas.isNotEmpty()) {
                     Text("Su quale NAS", style = MaterialTheme.typography.labelMedium, color = Arancio.colors.textSecondary)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

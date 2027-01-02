@@ -15,6 +15,8 @@ import io.github.thamichele.smbcommander.desktop.data.readable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
@@ -43,6 +45,9 @@ class TransferJob(
 /** Runs the transfers in the order they were asked for. Called from the main thread only. */
 class Jobs(private val scope: CoroutineScope) {
     private val turn = Mutex()
+
+    /* The work started and maybe not over, also after stop(): it still has to clean up. */
+    private val started = mutableListOf<Job>()
 
     /** Transfers waiting, running or failed; the finished ones leave by themselves. */
     val list = mutableStateListOf<TransferJob>()
@@ -84,6 +89,17 @@ class Jobs(private val scope: CoroutineScope) {
         list -= job
     }
 
+    /**
+     * stopAll() - stops every transfer and waits until they have cleaned up after themselves
+     *
+     * Context: suspends until the last one is over.
+     * Return: nothing.
+     */
+    suspend fun stopAll() {
+        list.toList().forEach(::stop)
+        started.toList().joinAll()
+    }
+
     private fun start(job: TransferJob) {
         val running = scope.launch {
             try {
@@ -97,6 +113,8 @@ class Jobs(private val scope: CoroutineScope) {
                 job.onDone()
             }
         }
+        started.removeAll { it.isCompleted }
+        started += running
         job.cancel = { running.cancel() }
     }
 

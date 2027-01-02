@@ -64,7 +64,9 @@ import io.github.thamichele.smbcommander.desktop.SortBy
 import io.github.thamichele.smbcommander.desktop.data.Thumbnails
 import io.github.thamichele.smbcommander.ui.AppIcons
 import java.awt.datatransfer.DataFlavor
+import java.awt.datatransfer.UnsupportedFlavorException
 import java.io.File
+import java.io.IOException
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -215,7 +217,7 @@ private fun FileRow(model: AppModel, entry: RemoteEntry) {
         }
         val small = MaterialTheme.typography.bodySmall
         Text(if (entry.isDirectory) "" else Listing.size(entry.size), Modifier.width(SIZE_WIDTH - 12.dp), p.textSecondary, style = small)
-        Text(dateOf(entry.modified), Modifier.width(DATE_WIDTH - 8.dp), p.textSecondary, style = small)
+        Text(dateOf(entry.modified), Modifier.width(DATE_WIDTH), p.textSecondary, style = small)
     }
 }
 
@@ -246,7 +248,14 @@ private fun Modifier.fileDrop(model: AppModel): Modifier {
     val target = remember(model) {
         object : DragAndDropTarget {
             override fun onDrop(event: DragAndDropEvent): Boolean {
-                val files = event.awtTransferable.getTransferData(DataFlavor.javaFileListFlavor) as? List<*>
+                val files = try {
+                    event.awtTransferable.getTransferData(DataFlavor.javaFileListFlavor) as? List<*>
+                } catch (_: IOException) {
+                    // the other window took the files back, or closed
+                    return false
+                } catch (_: UnsupportedFlavorException) {
+                    return false
+                }
                 model.upload(files.orEmpty().filterIsInstance<File>())
                 return true
             }

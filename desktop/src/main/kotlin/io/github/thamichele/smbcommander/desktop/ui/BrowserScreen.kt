@@ -12,6 +12,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -156,7 +157,9 @@ private fun Action(icon: ImageVector, label: String, isEnabled: Boolean, onClick
 /* The folders from the one the user added down to the one shown; each opens with a click. */
 @Composable
 private fun Trail(model: AppModel, modifier: Modifier) {
-    val folder = model.folder ?: return
+    val folder = model.folder
+    // the empty place keeps the search field on its side
+    if (folder == null) return Spacer(modifier)
     val scroll = rememberScrollState()
     LaunchedEffect(model.path, scroll.maxValue) { scroll.scrollTo(scroll.maxValue) }
     Row(modifier.horizontalScroll(scroll), verticalAlignment = Alignment.CenterVertically) {

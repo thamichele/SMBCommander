@@ -24,6 +24,7 @@ object PhotoFile {
     /* Enough to zoom in on the details; a larger one fills the memory, and graphics cards refuse it. */
     private const val MAX_SIDE_PX = 8_192
     private const val MAX_FILE_BYTES = 256L * 1024 * 1024
+    private const val TOO_BIG = "Foto troppo grande per essere mostrata qui"
     private val FOR_HEIF = setOf("heic", "heif", "avif")
     private val FOR_MPV = setOf("tif", "tiff")
 
@@ -35,12 +36,19 @@ object PhotoFile {
      * Context: blocking; stops when the thread is interrupted.
      * Return: the picture, upright, to be closed by the caller; throws when it cannot be read.
      */
-    fun load(fs: NasFileSystem, entry: RemoteEntry): Image {
+    fun load(fs: NasFileSystem, entry: RemoteEntry): Image = try {
+        read(fs, entry)
+    } catch (e: OutOfMemoryError) {
+        // not an Exception: it would close the app instead of showing why there is no picture
+        throw NasException(TOO_BIG, e)
+    }
+
+    private fun read(fs: NasFileSystem, entry: RemoteEntry): Image {
         val extension = entry.extension.lowercase()
         if (extension in FOR_MPV) {
             return VideoFrames.first(fs, entry, MAX_SIDE_PX).use(Image::makeFromBitmap)
         }
-        if (entry.size > MAX_FILE_BYTES) throw NasException("Foto troppo grande per essere mostrata qui")
+        if (entry.size > MAX_FILE_BYTES) throw NasException(TOO_BIG)
         val bytes = ByteArrayOutputStream(entry.size.toInt())
         fs.download(entry.share, entry.path, bytes)
         val read = bytes.toByteArray()

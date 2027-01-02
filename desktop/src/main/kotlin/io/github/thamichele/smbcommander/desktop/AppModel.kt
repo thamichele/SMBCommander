@@ -48,12 +48,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.skia.Image
 import java.io.File
@@ -92,6 +94,7 @@ class AppModel(
     private companion object {
         const val SYNC_EVERY_MS = 2_000L
         const val CLOSE_TIMEOUT_MS = 15_000L
+        const val STOP_TIMEOUT_MS = 5_000L
 
         /* A .desktop file is run by the desktop instead of being shown, and it comes from the network. */
         const val LAUNCHER_EXTENSION = "desktop"
@@ -164,8 +167,29 @@ class AppModel(
     private var edits: EditSessions? = null
     private val editsTurn = Mutex()
 
-    /** The rows of the list. */
-    val rows: List<RemoteEntry> get() = found?.let { Listing.shown(it, "", sorting) } ?: Listing.shown(entries, filter, sorting)
+    /* The rows under the results of a search are not those of the NAS any more: read again when the search ends. */
+    private var isStale = false
+
+    /** The rows of the list, sorted again only when something they depend on changes. */
+    val rows: List<RemoteEntry>
+        get() {
+            val results = found
+            return sorted(results ?: entries, if (results != null) "" else filter, sorting)
+        }
+
+    /* One answer kept with what it was asked; derivedStateOf would miss the results that come from an IO thread. */
+    private class Sorted(val from: List<RemoteEntry>, val filter: String, val sorting: Sorting) {
+        val rows = Listing.shown(from, filter, sorting)
+    }
+
+    @Volatile
+    private var lastSorted = Sorted(emptyList(), "", Sorting())
+
+    private fun sorted(from: List<RemoteEntry>, filter: String, sorting: Sorting): List<RemoteEntry> {
+        val last = lastSorted
+        if (last.from === from && last.filter == filter && last.sorting == sorting) return last.rows
+        return Sorted(from, filter, sorting).also { lastSorted = it }.rows
+    }
     val selection: List<RemoteEntry> get() = rows.filter { it.path in selected }
 
     /**
@@ -218,15 +242,13 @@ class AppModel(
                 val paired = if (address.equals(settings.host, ignoreCase = true)) settings.serverId else ""
                 val (opened, id) = io { openFs(NasServer(address, user, password, domain.trim(), paired)) }
                 val isOther = id != settings.serverId
-                saveSettings(
+                begin(
+                    opened,
                     settings.copy(
                         host = address, username = user, domain = domain.trim(), serverId = id,
                         folders = if (isOther) emptyList() else settings.folders,
-                    )
+                    ),
                 )
-                edits = io { openEdits(id) }
-                thumbnails = Thumbnails(io { PrivateFiles.makeDir(thumbnailsDir) }, id, opened, videoFrames)
-                fs = opened
                 if (remember && !io { keyring.save(address, user, password) }) {
                     notice = Notice("Nessun portachiavi disponibile: la password andrà riscritta al prossimo avvio")
                 }
@@ -238,6 +260,18 @@ class AppModel(
             } finally {
                 isConnecting = false
             }
+        }
+    }
+
+    /* Prepares what works on the connection just opened, which is closed again when something fails. */
+    private suspend fun begin(opened: NasFileSystem, new: Settings) {
+        try {
+            saveSettings(new)
+            edits = io { openEdits(new.serverId) }
+            thumbnails = Thumbnails(io { PrivateFiles.makeDir(thumbnailsDir) }, new.serverId, opened, videoFrames)
+            fs = opened
+        } finally {
+            if (fs !== opened) withContext(NonCancellable + Dispatchers.IO) { opened.close() }
         }
     }
 
@@ -261,6 +295,7 @@ class AppModel(
             io {
                 keyring.forget(old.host, old.username)
                 thumbnailsDir.deleteRecursively()
+                extractedDir.deleteRecursively()
             }
             saveSettings(Settings(isDark = old.isDark, isGrid = old.isGrid))
         }
@@ -271,7 +306,8 @@ class AppModel(
     private fun openEdits(serverId: String) = EditSessions(PrivateFiles.makeDir(File(stateDir, "edit")), serverId)
 
     private suspend fun disconnect() {
-        jobs.list.toList().forEach(jobs::stop)
+        // a transfer cut short takes its temporary file off the NAS: it needs the connection for that
+        withTimeoutOrNull(STOP_TIMEOUT_MS) { jobs.stopAll() }
         archive.close()
         // the files being played are closed on the NAS before the connection is
         val closing = media.close()
@@ -466,12 +502,19 @@ class AppModel(
         val dir = path
         loading?.cancel()
         found = null
+        isStale = true
         loading = load({ whyNotOpened(it, NasShares.display(here, dir)) }) {
             val listed = io { nas.list(here, dir) }
             entries = listed
+            isStale = false
             selected = selected intersect listed.mapTo(HashSet()) { it.path }
             space = io { runCatching { nas.space(here) }.getOrNull() }
         }
+    }
+
+    /* Shows what changed on the NAS; the results of a search stay until the user leaves them. */
+    private fun refresh() {
+        if (found == null) reload() else isStale = true
     }
 
     /**
@@ -484,6 +527,8 @@ class AppModel(
         if (found != null) {
             loading?.cancel()
             found = null
+            isLoading = false
+            if (isStale) reload()
         }
         filter = text
         clearSelection()
@@ -664,7 +709,7 @@ class AppModel(
         val toDir = if (item == null) RemotePath.child(folder, name) else folder
         askClashes(nas, toShare, folder, listOf(name)) { conflict ->
             val log = TransferLog()
-            jobs.add("Estrazione di «$name»", onDone = ::reload) { listener ->
+            jobs.add("Estrazione di «$name»", onDone = ::refresh) { listener ->
                 nas.openRandom(toShare, zip.path).use { reader ->
                     val content = ZipArchive.read(reader)
                     if (item == null && nas.stat(toShare, toDir) == null) nas.createDirectory(toShare, toDir)
@@ -707,7 +752,7 @@ class AppModel(
         }
         if (report.sent.isNotEmpty()) notice = Notice("Modifiche salvate sul NAS: ${report.sent.joinToString()}")
         report.notes.firstOrNull()?.let { notice = Notice(it) }
-        if (report.sent.isNotEmpty() && found == null) reload()
+        if (report.sent.isNotEmpty()) refresh()
     }
 
     /**
@@ -751,10 +796,18 @@ class AppModel(
                 if (done.isNotEmpty()) {
                     val what = if (done.size == 1) "«${done[0].entry.name}»" else "${done.size} elementi"
                     notice = Notice("$what nel cestino") { restore(done) }
+                    dropFound(done.map { it.original })
                 }
-                reload()
+                refresh()
             }
         }
+    }
+
+    /* Takes what went to the bin off the results of a search, with what was inside it. */
+    private fun dropFound(gone: List<String>) {
+        fun isGone(path: String) = gone.any { path == it || path.startsWith("$it/") }
+        found = found?.filterNot { isGone(it.path) }
+        selected = selected.filterNotTo(HashSet(), ::isGone)
     }
 
     /**
@@ -829,11 +882,15 @@ class AppModel(
         // in its own folder a copy gets a number without asking, and a move has nothing to do
         val isHere = what.items.all { it.share == toShare && RemotePath.parent(it.path) == toDir }
         if (isHere && what.isMove) return
-        if (what.isMove) clip = null
         askClashes(nas, toShare, toDir, if (isHere) emptyList() else what.items.map { it.name }) { conflict ->
+            if (what.isMove) {
+                // asked twice before the first answer: the second one has nothing left to move
+                if (clip !== what) return@askClashes
+                clip = null
+            }
             val log = TransferLog()
             val verb = if (what.isMove) "Spostamento" else "Copia"
-            jobs.add("$verb di ${describe(what.items.map { it.name })}", onDone = ::reload) { listener ->
+            jobs.add("$verb di ${describe(what.items.map { it.name })}", onDone = ::refresh) { listener ->
                 for (item in what.items) {
                     if (what.isMove) Transfers.move(nas, item, toShare, toDir, listener, conflict, log)
                     else Transfers.copy(nas, item, toShare, toDir, listener, conflict, log)
@@ -857,7 +914,7 @@ class AppModel(
             val log = TransferLog()
             var leftOut = emptyList<File>()
             val onDone = {
-                reload()
+                refresh()
                 if (leftOut.isNotEmpty()) notice = Notice("Non caricati (nome vietato dal NAS, collegamento o file speciale): ${describe(leftOut.map { it.name })}")
             }
             jobs.add("Caricamento di ${describe(files.map { it.name })}", onDone) { listener ->

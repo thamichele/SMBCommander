@@ -4,10 +4,12 @@
  * Draws the switch, the destination folder, the free space, the albums and "Libera spazio"; the state and every action
  * are BackupViewModel's.
  *
- * Version: 1.30.0
+ * Version: 1.34.2
  */
 package io.github.thamichele.smbcommander.backup
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import io.github.thamichele.smbcommander.ui.CONTENT_GAP
 import android.app.Activity
 import android.os.Build
@@ -487,7 +489,7 @@ private fun FolderChooser(
                     style = MaterialTheme.typography.bodyLarge,
                 )
             } else {
-                Column {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
                     folders.forEach { f ->
                         Row(
                             Modifier.fillMaxWidth().clickable { choice = f }.padding(vertical = 4.dp),

@@ -6,6 +6,8 @@
  */
 package io.github.thamichele.smbcommander.desktop.ui
 
+import androidx.compose.foundation.DefaultContextMenuRepresentation
+import androidx.compose.foundation.LocalContextMenuRepresentation
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -85,7 +87,13 @@ fun AppTheme(isDark: Boolean, content: @Composable () -> Unit) {
     )
     CompositionLocalProvider(LocalPalette provides p) {
         MaterialTheme(colorScheme = scheme, shapes = AppShapes) {
-            CompositionLocalProvider(LocalContentColor provides p.text, content = content)
+            val menu = DefaultContextMenuRepresentation(
+                backgroundColor = p.raised, textColor = p.text, itemHoverColor = p.selection,
+                disabledTextColor = p.textSecondary,
+            )
+            CompositionLocalProvider(
+                LocalContentColor provides p.text, LocalContextMenuRepresentation provides menu, content = content,
+            )
         }
     }
 }

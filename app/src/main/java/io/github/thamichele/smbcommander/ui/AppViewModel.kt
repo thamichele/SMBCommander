@@ -5,7 +5,7 @@
  * deletions, ZIP archives and the copies opened in other apps are done by NasDeletion, ArchiveBrowser and PhoneCopies,
  * the NAS work itself by the core module and by the stores of SmbCommanderApp. What the screens show is in AppState.
  *
- * Version: 1.31.3
+ * Version: 1.34.2
  */
 package io.github.thamichele.smbcommander.ui
 
@@ -1179,16 +1179,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val resolver = app.contentResolver
         try {
             repo.io { fs ->
-                val sent = (resolver.openOutputStream(uri) ?: error("Impossibile scrivere il file")).use { out ->
-                    Integrity.download(fs, entry.share, entry.path, out, tasks.progress("Scarico ${entry.name}"))
-                }
-                // read back what the phone stored: a copy that differs is removed, never left looking complete
-                tasks.show(Transfer("Verifico ${entry.name}", -1, -1))
-                val stored = (resolver.openInputStream(uri) ?: error("Impossibile rileggere il file")).use { Integrity.sha256(it) }
-                if (stored != sent) {
-                    // not every app that stores documents can delete them: the error below is told anyway
-                    runCatching { DocumentsContract.deleteDocument(resolver, uri) }
-                    throw Integrity.mismatch(entry.name, "la copia sul telefono è diversa")
+                val out = resolver.openOutputStream(uri) ?: error("Impossibile scrivere il file")
+                var isGood = false
+                try {
+                    val sent = out.use { Integrity.download(fs, entry.share, entry.path, it, tasks.progress("Scarico ${entry.name}")) }
+                    // read back what the phone stored
+                    tasks.show(Transfer("Verifico ${entry.name}", -1, -1))
+                    val stored = (resolver.openInputStream(uri) ?: error("Impossibile rileggere il file")).use { Integrity.sha256(it) }
+                    if (stored != sent) throw Integrity.mismatch(entry.name, "la copia sul telefono è diversa")
+                    isGood = true
+                } finally {
+                    // a copy cut short or different never stays looking complete; not every app that stores documents
+                    // can delete them, and the error is told anyway
+                    if (!isGood) runCatching { DocumentsContract.deleteDocument(resolver, uri) }
                 }
             }
             message("«${entry.name}» salvato sul telefono")
